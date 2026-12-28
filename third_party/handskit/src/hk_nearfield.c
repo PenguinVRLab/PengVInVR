@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_nearfield.c — the near-field layer's per-eye maths. */
 #pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <string.h>
@@ -14,7 +13,7 @@ uint32_t hk_nf_scaled_extent(uint32_t full, float scale)
     int clamp = 1;
     uint32_t n;
     if (!(scale > 0.0f) || !isfinite(scale)) {
-        scale = 1.0f; /* NaN, zero, negative, infinite: the full size */
+        scale = 1.0f;
     }
     if (clamp) {
         scale = scale < HK_NF_SCALE_MIN ? HK_NF_SCALE_MIN : scale > 1.0f ? 1.0f : scale;
@@ -46,7 +45,6 @@ void hk_nf_mat_apply(const float m[16], const float v[3], float out[3], float *w
 
 void hk_nf_quat_rotate(const float q[4], const float v[3], float out[3])
 {
-    /* v' = v + 2w(q x v) + 2 q x (q x v), q = (x, y, z) */
     const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]);
     const float ty = 2.0f * (q[2] * v[0] - q[0] * v[2]);
     const float tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
@@ -62,10 +60,9 @@ void hk_nf_view_matrix(const hk_pose *eye, float out[16])
     float r[3][3];
     int c, rr;
     hk_quat_r33(eye->q, r);
-    /* out = [R^T | -R^T t], column-major: out[c*4 + r] */
     for (c = 0; c < 3; c++) {
         for (rr = 0; rr < 3; rr++) {
-            out[c * 4 + rr] = r[c][rr]; /* R^T[r][c] = R[c][r] */
+            out[c * 4 + rr] = r[c][rr];
         }
         out[c * 4 + 3] = 0.0f;
     }
@@ -81,8 +78,8 @@ void hk_nf_projection(const hk_fov *fov, float near_z, float far_z, float out[16
     float tu = tanf(fov->angle_up), td = tanf(fov->angle_down);
     float tw, th;
     int i;
-    tw = tr - tl; /* > 0 */
-    th = td - tu; /* < 0: the Vulkan Y flip */
+    tw = tr - tl;
+    th = td - tu;
     for (i = 0; i < 16; i++) {
         out[i] = 0.0f;
     }

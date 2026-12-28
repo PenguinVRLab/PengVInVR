@@ -1,11 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Reloading by hand, on the game's side: reads the gun in hand, plays the motions (reload.c) over it, and moves the
-// rounds when the last motion is done. The game may take some frames for that, so they are followed until they are right.
-// Off until the player turns it on; while off, and while no controller is awake, the game is asked nothing and told nothing,
-// except to finish a load already begun. The game's own reload is kept off only while the magazine is out of the gun.
-//
-// Everything here runs in the game's tick, on its script thread.
 
 #define _GNU_SOURCE
 #include "controllers.h"
@@ -18,15 +12,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TITLE_TIMESTAMP 1794606036u // 1.0.2.1
+#define TITLE_TIMESTAMP 1794606036u
 
-// The game's functions, by name and hash, with what they take. The last nine are
-// known by name only.
 #define PLAYER_PED_ID 0x6471F11FF69D8A77u
 #define GET_CURRENT_PED_WEAPON 0x465FE2ABC5781BB4u
 #define GET_CURRENT_PED_WEAPON_GUID 0xC498B5E24B6DE1D7u
 #define GET_AMMO_IN_CLIP_BY_INVENTORY_UID 0x767F0AE99870FF7Au
-#define SET_AMMO_IN_CLIP 0x29A34B68232D56CBu // takes a pointer to the gun's id; the weapon's hash there crashes the game
+#define SET_AMMO_IN_CLIP 0x29A34B68232D56CBu
 #define GET_PED_AMMO_TYPE_FROM_WEAPON 0xCD94608B80152C74u
 #define GET_PED_AMMO_BY_TYPE 0xAA86B93EC62DDFCEu
 #define SET_PED_AMMO_BY_TYPE 0xEE189281A02E1E0Fu
@@ -46,34 +38,33 @@
 #define IS_WEAPON_SMG 0xA3A19F618E10F58Du
 #define IS_WEAPON_SNIPER 0x7BFB8D1A95299AB7u
 
-#define LOOK_SECONDS 0.1f  // between looks at the gun while no motion is under way
-#define NEARLY_DRY 4       // rounds: from here on every frame, to hold the trigger back before the last one
-#define AWAKE_SECONDS 8.5f // both controllers out of sight for longer: leave the game alone
-#define SHOT_SECONDS 0.25f // the numbers stand still this long before a shot is judged
-#define STILL_FRAMES 8     // and this many frames, and STILL_SECONDS, before a load is
+#define LOOK_SECONDS 0.1f
+#define NEARLY_DRY 4
+#define AWAKE_SECONDS 8.5f
+#define SHOT_SECONDS 0.25f
+#define STILL_FRAMES 8
 #define STILL_SECONDS 0.1f
-#define UNSEEN_SECONDS 0.3f // the same while the gun shows no new round
-#define LONGEST_SECONDS 1   // a load is judged after this even if the numbers never stand still
-#define WATCH_SECONDS 2     // after a load a late second taking is undone, and every change goes to the log
-#define GONE_SECONDS 0.25f  // no player for longer: a save may have been loaded meanwhile
-#define MOST_WRITES 4       // of the count, in one load
-#define STRIKES 3           // loads in a row that failed before this gives up
-#define MOST_ROUNDS 1000    // no gun holds more: an answer above it is not a number of rounds
-#define LARGEST_SIZE 100    // no magazine is larger: the game's answer above it is not believed
-#define PLENTY 999          // rounds asked for with "Never run out of ammunition"; the game may keep fewer
-#define FEW 300             // and below this they are asked for again
+#define UNSEEN_SECONDS 0.3f
+#define LONGEST_SECONDS 1
+#define WATCH_SECONDS 2
+#define GONE_SECONDS 0.25f
+#define MOST_WRITES 4
+#define STRIKES 3
+#define MOST_ROUNDS 1000
+#define LARGEST_SIZE 100
+#define PLENTY 999
+#define FEW 300
 
-// Lent to every function that is given an address: some may write or read more than the one or two cells we know of.
 typedef struct { _Alignas(16) uint64_t at[16]; } cells;
 
 typedef struct {
-    uint64_t ped[2], id[2]; // id: this very gun, not its kind
+    uint64_t ped[2], id[2];
     uint32_t weapon, ammo;
-    int clip, count; // rounds in the gun, and what the game counts for its ammunition
+    int clip, count;
     const char *stop;
-    bool held; // the player has it in hand and is seen with it; the game may be reloading it
-    bool reloads; // and it is
-    bool only_reloads; // which is all there is to `stop`
+    bool held;
+    bool reloads;
+    bool only_reloads;
 } gun;
 
 typedef struct {
@@ -81,84 +72,77 @@ typedef struct {
     uint32_t weapon;
     weapon_kind kind;
     int capacity;
-    bool known; // the game has said what it is, or was asked often enough
+    bool known;
     int asked;
-    bool cut; // the game was seen to cut the rounds to this capacity: it is right, whatever the game says
+    bool cut;
 } model;
 
-// Whether the game's count holds the rounds in the gun too. Nothing says so but shots, so some are watched first.
 typedef enum { UNSURE, APART, TOGETHER } counting;
 
 typedef struct {
     uint32_t ammo;
-    counting counts, leans; // leans: what the last shots said, while that is not settled
-    int seen;               // how many of them
-    bool asked;             // the player was asked for shots
-    bool filled;            // rounds were asked for, and what came of it was not looked at yet
-    int full, refused;      // what it held after that; how often that was nothing
+    counting counts, leans;
+    int seen;
+    bool asked;
+    bool filled;
+    int full, refused;
 } tally;
 
-// What can have happened since the last look: anything; nothing by the player, who was gone; only our own call.
 typedef enum { PLAYING, AWAY, AT_ONCE } meantime;
 
-// A load under way. It follows one gun of one person, whatever the player does next.
 typedef struct {
     bool runs;
-    bool watching;       // done and right; looked at for a while longer
-    bool failed;         // the rounds are on their way back
-    bool silent;         // a function did not answer at the last look
-    float gone;          // seconds since the last look in which there was no player
-    gun gun;             // with the numbers last seen
+    bool watching;
+    bool failed;
+    bool silent;
+    float gone;
+    gun gun;
     counting counts;
-    int clip, count;     // the numbers it began with
-    int owned;           // what must come out: the rounds in the gun and outside it (APART), or the count (TOGETHER)
-    int gained;          // rounds the gun has from us
-    int due;             // rounds we asked for and rounds the game loaded itself: the most it can take for them
-    int back;            // rounds we took out of the gun again: the game may return them to the count
-    int owed;            // TOGETHER: shots the count does not show yet
-    int set, wrote;      // our last number for the gun and for the count,
-    bool set_waits, wrote_waits; // and whether it was not seen to arrive
-    bool ours;           // the count's last change was our own number arriving
-    int beside;          // TOGETHER: what the game adds to the number we set, if it works the count out from the guns
-    int writes;          // of the count
-    bool out;            // it takes rounds out that the game put in: not a load that can fail
-    float age, still;    // seconds since our last write, and since the last change
-    int frames;          // since the last change
+    int clip, count;
+    int owned;
+    int gained;
+    int due;
+    int back;
+    int owed;
+    int set, wrote;
+    bool set_waits, wrote_waits;
+    bool ours;
+    int beside;
+    int writes;
+    bool out;
+    float age, still;
+    int frames;
 } load;
 
 static struct {
     pengvin_config_id_t mode, hand, slide, endless, pouch;
-    float fill_wait; // seconds until the count is looked at for that again
-    int most;        // it was in that time: shots are fired meanwhile
-    unsigned frame;  // of the game, counted by weapon_tick; 0 before the first
-    int kept_out;    // how often the game loaded the gun since its magazine is out
-    int tried;       // squeezes at the waist that the log tells of
+    float fill_wait;
+    int most;
+    unsigned frame;
+    int kept_out;
+    int tried;
     bool on, given_up, told;
     float awake, since;
-    bool keeps_last; // play.c can hold the trigger back
+    bool keeps_last;
     reload motion;
     gun now;
-    bool known; // now holds the gun in hand
-    uint64_t change; // counts up with each change of the gun in hand
+    bool known;
+    uint64_t change;
     model models[16];
     tally tallies[32];
     unsigned next_model, next_tally;
-    unsigned strikes; // loads in a row that failed
-    uint32_t stream;  // for the sounds, open while the reload by hand is on
-    gun base;     // the numbers before the shots now watched,
-    int shots;    // how often the gun was seen to lose rounds since,
-    int fired;    // rounds, since the game began
-    float still;  // and seconds since the last change
+    unsigned strikes;
+    uint32_t stream;
+    gun base;
+    int shots;
+    int fired;
+    float still;
     load load;
-    bool silent;     // a function did not answer
-    uint64_t failed; // the last one
+    bool silent;
+    uint64_t failed;
     float sound[3][2400];
 } w;
 
-// ---- The game
-
-// What cannot change within one frame of the game is asked once in it, however many parts of the module want to know: a function
-// costs little, but some sixty of them in one frame would be felt.
 static struct { uint64_t hash; unsigned frame; uint64_t is[2]; } answers[] = {{PLAYER_PED_ID, 0, {0}}, {IS_ENTITY_DEAD, 0, {0}}, {IS_PED_IN_ANY_VEHICLE, 0, {0}},
     {IS_CUTSCENE_PLAYING, 0, {0}}, {IS_PLAYER_SWITCH_IN_PROGRESS, 0, {0}}, {IS_FULL_FIRST_PERSON, 0, {0}}};
 
@@ -204,7 +188,6 @@ static bool read_count(gun *g) {
     return g->count >= 0;
 }
 
-// The gun in hand. False: none, or one with no rounds to count.
 static bool read_gun(gun *g) {
     *g = (gun){0};
     bool ok = true;
@@ -229,9 +212,8 @@ static bool read_gun(gun *g) {
     return ok && g->ammo && read_clip(g) && read_count(g);
 }
 
-// Whether the game shows something other than the player at play. For the drawn hands, which are on without the reload too.
 bool game_has_player(void) {
-    if (!w.mode) return false; // not the game these functions are of
+    if (!w.mode) return false;
     bool ok = true;
     if (yes(IS_CUTSCENE_PLAYING, NULL, 0, &ok) || yes(IS_PLAYER_SWITCH_IN_PROGRESS, NULL, 0, &ok)) return true;
     uint64_t ped[2] = {0};
@@ -241,7 +223,7 @@ bool game_has_player(void) {
 bool game_on_foot(void) {
     if (!w.mode) return false;
     bool ok = true;
-    uint64_t ped[5] = {0}; // and three times no
+    uint64_t ped[5] = {0};
     if (!call(PLAYER_PED_ID, NULL, 0, ped, 2) || !(ped[0] | ped[1])) return false;
     return !yes(IS_ENTITY_DEAD, ped, 2, &ok) && !yes(IS_PED_IN_ANY_VEHICLE, ped, 5, &ok) && ok;
 }
@@ -258,8 +240,6 @@ static const char *const KIND_NAMES[] = {"none of ours", "a magazine", "opened t
 
 static bool same_gun(const gun *a, const gun *b) { return memcmp(a->id, b->id, sizeof a->id) == 0; }
 
-// The most rounds this gun takes. Seen is better than asked. The game's answer may be for its kind, so it is asked for the
-// gun in hand, and again before each load.
 static int ask_size(const gun *g, model *m) {
     cells most = {0};
     const uint64_t of[] = {g->ped[0], g->ped[1], g->weapon, 1};
@@ -269,7 +249,6 @@ static int ask_size(const gun *g, model *m) {
     return asked;
 }
 
-// What is known of this very gun; the game is asked about it when it is new, and up to twice more if it did not answer.
 static model *model_of(const gun *g) {
     model *m = NULL;
     for (size_t i = 0; i < sizeof w.models / sizeof *w.models && !m; i++)
@@ -277,7 +256,7 @@ static model *model_of(const gun *g) {
     if (!m) {
         m = &w.models[w.next_model++ % (sizeof w.models / sizeof *w.models)];
         *m = (model){.id = {g->id[0], g->id[1]}, .weapon = g->weapon, .capacity = g->clip};
-        say(PENGVIN_LOG_INFO, "reload: a new gun, %08x: asking the game about it", g->weapon); // before the first unproven call
+        say(PENGVIN_LOG_INFO, "reload: a new gun, %08x: asking the game about it", g->weapon);
     }
     if (m->capacity < g->clip) m->capacity = g->clip;
     if (m->known) return m;
@@ -299,9 +278,7 @@ static model *model_of(const gun *g) {
     return m;
 }
 
-// ---- What the game's count means, kept for each ammunition
-
-#define PISTOL_ROUNDS 0x743D4F54u // for these the game's count holds the rounds in the gun too
+#define PISTOL_ROUNDS 0x743D4F54u
 
 static tally *tally_of(uint32_t ammo) {
     for (size_t i = 0; i < sizeof w.tallies / sizeof *w.tallies; i++)
@@ -311,11 +288,8 @@ static tally *tally_of(uint32_t ammo) {
     return t;
 }
 
-// The most rounds a gun can fire in that time. A larger fall is something else.
 static int shots_in(float seconds) { return 2 + (int)(30 * seconds); }
 
-// Only shots tell, and only once the numbers stand still: the count may follow the gun some frames late. Two shots seen
-// one after the other settle it; one is enough if another ammunition is already known to be counted that way.
 static void learn(const gun *was, const gun *is, bool same, float passed) {
     const int fired = was->clip - is->clip;
     if (!same || is->stop || fired < 0 || fired > shots_in(passed) || is->count > was->count) {
@@ -347,18 +321,11 @@ static void learn(const gun *was, const gun *is, bool same, float passed) {
         seen == APART ? "leaves out" : "holds", is->clip + clip, is->clip, is->count + count, is->count, is->ammo);
 }
 
-
 static int spare(const gun *g) {
     const counting counts = tally_of(g->ammo)->counts;
     const int rest = counts == APART ? g->count : counts == TOGETHER ? g->count - g->clip : 0;
     return rest > 0 ? rest : 0;
 }
-
-// ---- Moving the rounds: the only place where anything in the game changes
-//
-// The rounds are set in the gun at once. Then the numbers are followed frame by frame: each change must be one we can
-// explain, and tells what the player should own. Once they stand still the count is set right if the game has not done it,
-// and looked at again. What cannot be explained is never written over.
 
 static void give_cue(reload_cue cue, float pulled, int gun_hand);
 static int gun_hand(void) { return host->config.get_choice(host->config.ctx, w.hand) == 1 ? 0 : 1; }
@@ -370,7 +337,7 @@ static void give_up(const char *why) {
     w.load.runs = false;
 }
 
-#define MOST_OUT 3 // times that rounds are taken out again; then the game has it its way
+#define MOST_OUT 3
 
 static void end_badly(load *l) {
     l->runs = false;
@@ -382,17 +349,15 @@ static void end_badly(load *l) {
     if (++w.strikes == STRIKES) give_up("the rounds could not be moved");
 }
 
-// Whether these numbers can have come from the last ones: by our own numbers arriving, by shots, a pick-up, the game's own
-// reload, or the game taking what it loaded. `shots`: the most fired since.
 static bool follow(load *l, int clip, int count, int shots, meantime since) {
     const int up = clip - l->gun.clip, more = count - l->gun.count, way = l->set - l->gun.clip;
     int fired = 0;
     if (l->set_waits && (way > 0 ? up > 0 : up < 0) && way && clip <= l->set && clip >= l->set - shots) {
-        l->set_waits = false; // ours arrives; if it is short, by shots since
+        l->set_waits = false;
         l->gained += way;
         if (l->due < l->gained) l->due = l->gained;
         fired = l->set - clip;
-    } else if (up > 0 && l->set_waits && since != AWAY) { // a smaller magazine; or our first number, after we wrote another
+    } else if (up > 0 && l->set_waits && since != AWAY) {
         l->gained += up;
         if (clip < l->set) {
             l->set_waits = false;
@@ -400,18 +365,18 @@ static bool follow(load *l, int clip, int count, int shots, meantime since) {
             m->capacity = clip;
             m->cut = true;
         }
-    } else if (up > 0) { // the game's own reload
+    } else if (up > 0) {
         if (since != PLAYING || (more && more != -up)) return false;
         l->due += up;
     } else if (-up <= shots) {
         fired = -up;
-    } else if (since == PLAYING && -up <= l->gained && (!more || more == -up || more == up)) { // cut to its magazine after all
+    } else if (since == PLAYING && -up <= l->gained && (!more || more == -up || more == up)) {
         l->gained += up;
         l->back -= up;
         model *m = model_of(&l->gun);
         m->capacity = clip;
         m->cut = true;
-    } else if (since == PLAYING && !clip && more == (l->counts == APART ? -up : 0)) { // its own reload took the old magazine out
+    } else if (since == PLAYING && !clip && more == (l->counts == APART ? -up : 0)) {
         l->ours = false;
         return true;
     } else {
@@ -429,25 +394,25 @@ static bool follow(load *l, int clip, int count, int shots, meantime since) {
         return l->ours = true;
     }
     if (more > 0) {
-        if (l->back && more == l->back) l->back = 0; // returned by the game
-        else if (l->counts == TOGETHER && up > 0 && more <= up && more >= up - shots) { // the game works it out with the gun's
+        if (l->back && more == l->back) l->back = 0;
+        else if (l->counts == TOGETHER && up > 0 && more <= up && more >= up - shots) {
             l->owed -= fired;
-            l->owned -= up - more; // fired by another gun
+            l->owned -= up - more;
         }
         else if (since != PLAYING) return false;
-        else l->owned += more; // picked up
+        else l->owned += more;
         l->ours = ours;
         return true;
     }
     if (l->counts == APART) return -more <= l->due && (since == PLAYING || -more >= l->gained - shots);
-    if (more == up) { // the count holds the rounds in the gun
+    if (more == up) {
         l->owed -= fired;
         return true;
     }
     const int paid = -more < l->owed ? -more : l->owed;
     l->owed -= paid;
     const int rest = -more - paid;
-    if (rest <= shots) l->owned -= rest; // fired by another gun that shares the ammunition
+    if (rest <= shots) l->owned -= rest;
     return rest <= shots || rest == l->gained;
 }
 
@@ -460,7 +425,7 @@ static void look(load *l, int shots, meantime since) {
     const bool same = call(PLAYER_PED_ID, NULL, 0, ped, 2) && ped[0] == now.ped[0] && ped[1] == now.ped[1];
     const bool read = same && read_clip(&now) && read_count(&now);
     l->silent = w.silent;
-    if (l->silent) { // what was seen last is a frame old at most: now it can still be undone
+    if (l->silent) {
         if (!l->failed && !l->watching) take_back(l);
         return;
     }
@@ -484,7 +449,7 @@ static void put_clip(load *l, int rounds) {
     cells id = {{l->gun.id[0], l->gun.id[1]}};
     uint64_t r[1];
     const uint64_t args[] = {l->gun.ped[0], l->gun.ped[1], (uintptr_t)&id, (uint64_t)rounds};
-    if (rounds < l->gun.clip && !l->out) l->back += l->gun.clip - rounds; // the game may return them before the gun shows it
+    if (rounds < l->gun.clip && !l->out) l->back += l->gun.clip - rounds;
     l->set = rounds;
     l->set_waits = true;
     l->age = l->still = 0;
@@ -494,7 +459,7 @@ static void put_clip(load *l, int rounds) {
 }
 
 static void put_count(load *l, int rounds) {
-    for (int i = 0; i < 2; i++) { // again if the first try shows that the game adds to what is set
+    for (int i = 0; i < 2; i++) {
         const int beside = l->beside;
         l->wrote = rounds > beside ? rounds - beside : 0;
         l->wrote_waits = true;
@@ -515,7 +480,6 @@ static void take_back(load *l) {
     if (l->runs && l->silent && l->writes) put_count(l, l->counts == APART ? l->owned - clip : l->owned);
 }
 
-// The numbers stand still: are they right?
 static void judge(load *l) {
     const int want = l->counts == APART ? l->owned - l->gun.clip : l->owned, off = want - l->gun.count;
     const bool right = !off || (l->counts == TOGETHER && off < 0 && -off <= l->owed) ;
@@ -523,11 +487,11 @@ static void judge(load *l) {
         if (!off || off != l->gained) return;
         say(PENGVIN_LOG_WARN, "reload: the game took the %d rounds late, and so twice", off);
         l->watching = false;
-    } else if (!l->gained && !l->failed) { // a number that comes later than this must not stay
+    } else if (!l->gained && !l->failed) {
         say(PENGVIN_LOG_WARN, "reload: the game did not take the rounds");
         take_back(l);
         return;
-    } else if (l->gun.clip > l->owned && l->writes < MOST_WRITES) { // it fired before our number arrived, and nothing is left to pay for that
+    } else if (l->gun.clip > l->owned && l->writes < MOST_WRITES) {
         l->writes++;
         put_clip(l, l->owned);
         return;
@@ -554,7 +518,7 @@ static void judge(load *l) {
 static void load_tick(double dt, bool player_ready) {
     load *l = &w.load;
     if (!l->runs) return;
-    const bool still = !(dt >= 0 && dt < 1); // the game stood still
+    const bool still = !(dt >= 0 && dt < 1);
     const float passed = still ? 0 : (float)dt;
     if (!player_ready || still) l->gone += still ? 1 : passed;
     if (!player_ready) return;
@@ -567,7 +531,6 @@ static void load_tick(double dt, bool player_ready) {
     if (gone > GONE_SECONDS) look(l, shots_in(0), AWAY);
     else look(l, shots_in(gone + passed), PLAYING);
     if (!l->runs) return;
-    // The reload of another gun with the same ammunition would look like a second taking.
     if (l->watching && (l->age > WATCH_SECONDS || (w.known && !same_gun(&l->gun, &w.now)))) {
         l->runs = false;
         return;
@@ -581,7 +544,6 @@ static void load_tick(double dt, bool player_ready) {
     if (late || (l->frames >= STILL_FRAMES && l->still >= needed)) judge(l);
 }
 
-// The game loaded the gun by itself while its magazine was out: the rounds go back to where they came from.
 static void take_out(int to) {
     load *l = &w.load;
     const int up = w.now.clip - to;
@@ -609,7 +571,7 @@ static bool begin_load(int want) {
     load *l = &w.load;
     *l = (load){.runs = true, .gun = g, .counts = tally_of(g.ammo)->counts, .clip = g.clip, .count = g.count, .due = n};
     l->owned = g.count + (l->counts == APART ? g.clip : 0);
-    if (l->counts == TOGETHER && same_gun(&g, &w.base)) { // shots just before this that the count does not show yet
+    if (l->counts == TOGETHER && same_gun(&g, &w.base)) {
         const int owed = (w.base.clip - g.clip) - (w.base.count - g.count);
         l->owed = owed > 0 ? owed : 0;
         l->owned -= l->owed;
@@ -617,8 +579,6 @@ static bool begin_load(int want) {
     put_clip(l, g.clip + n);
     return l->runs && !l->failed;
 }
-
-// ---- What the player feels and hears
 
 static void make_sounds(void) {
     static const float PITCH[] = {900, 1700, 500}, LENGTH[] = {0.006f, 0.004f, 0.012f};
@@ -640,13 +600,11 @@ static void give_cue(reload_cue cue, float pulled, int gun_hand) {
         [CUE_BACK] = {0.6f, 1, 90, 0},    [CUE_SLIP] = {0, 0.4f, 60, -1},
     };
     if (cue == CUE_NONE) return;
-    if (cue == CUE_PULL) controllers_buzz(!gun_hand, 0.35f + 0.45f * pulled, 25); // harder and harder, as the spring is
+    if (cue == CUE_PULL) controllers_buzz(!gun_hand, 0.35f + 0.45f * pulled, 25);
     if (FEEL[cue].gun > 0) controllers_buzz(gun_hand, FEEL[cue].gun, FEEL[cue].ms);
     if (FEEL[cue].other > 0) controllers_buzz(!gun_hand, FEEL[cue].other, FEEL[cue].ms);
     const int k = FEEL[cue].sound;
     if (k < 0) return;
-    // Into a stream that is open already: a clip opens the sound output anew, on the game's thread, and frames in which one was
-    // played took it 15 to 19 ms.
     if (w.stream) host->audio.stream_write(host->audio.ctx, w.stream, w.sound[k], 2400);
     else if (host->audio.clip_play_pcm) host->audio.clip_play_pcm(host->audio.ctx, (uint32_t)k, 48000, 1, w.sound[k], 2400, 0.5f);
 }
@@ -658,29 +616,25 @@ static void open_sound(bool on) {
     if (!on && w.stream) a->stream_close(a->ctx, w.stream), w.stream = 0;
 }
 
-// ---- What the game's guns are made of. It only asks, and only for the log: which of the game's models is a gun's magazine,
-// and how soon the game loads an empty gun by itself. The first four are unproven, so they
-// may fail. PengVIn catches a call that goes wrong, and it is not made again.
-
-#define GET_CURRENT_PED_WEAPON_ENTITY_INDEX 0x650F4A03C4C6F56Cu // (person, 0) thing
-#define ATTACHED_TO_RIGHT_HAND 0x562E4C2A72A20A2Fu              // (person) thing
-#define ATTACHED_TO_LEFT_HAND 0xECDA45FE2912BC38u               // (person) thing
-#define GET_ENTITY_BONE_INDEX_BY_NAME 0x3893EDB145357016u       // (thing, where the name is) index, below 0 for none
-#define DOES_ENTITY_EXIST 0xD1F0E9882BD42914u                   // (thing) yes or no
-#define GET_ENTITY_MODEL 0x6DEF2C9A2589560Cu                    // (thing) its model's name
-#define MOST_LINES 12 // for one reload
+#define GET_CURRENT_PED_WEAPON_ENTITY_INDEX 0x650F4A03C4C6F56Cu
+#define ATTACHED_TO_RIGHT_HAND 0x562E4C2A72A20A2Fu
+#define ATTACHED_TO_LEFT_HAND 0xECDA45FE2912BC38u
+#define GET_ENTITY_BONE_INDEX_BY_NAME 0x3893EDB145357016u
+#define DOES_ENTITY_EXIST 0xD1F0E9882BD42914u
+#define GET_ENTITY_MODEL 0x6DEF2C9A2589560Cu
+#define MOST_LINES 12
 
 static struct {
-    uint64_t dead[8]; // functions that did not answer
+    uint64_t dead[8];
     unsigned deads;
-    uint32_t told[32], asked_of; // weapons
+    uint32_t told[32], asked_of;
     unsigned tolds;
-    int next; // question about the last of them, and the answers so far
+    int next;
     uint64_t gun[2], right[2], gun_model, right_model;
     char found[400];
     bool empty, loads;
-    float waited, into; // seconds since the gun was seen empty, and since the game began to load it
-    uint64_t left;      // the model in the left hand
+    float waited, into;
+    uint64_t left;
     int lines;
 } parts;
 
@@ -692,20 +646,19 @@ static bool ask(uint64_t hash, const uint64_t *args, size_t count, uint64_t *res
     return false;
 }
 
-static uint64_t model_of_thing(const uint64_t thing[2]) { // 0: there is no such thing
+static uint64_t model_of_thing(const uint64_t thing[2]) {
     const uint64_t args[] = {thing[0], thing[1]};
     uint64_t there[1] = {0}, name[1] = {0};
     if (!(thing[0] | thing[1]) || !ask(DOES_ENTITY_EXIST, args, 2, there, 1) || !(there[0] & 0xFF)) return 0;
     return ask(GET_ENTITY_MODEL, args, 2, name, 1) ? name[0] : 0;
 }
 
-// Asked ten times a second. While the game does not say, the gun in use counts, and its hand.
 bool weapon_in_hand(int side) {
     static struct { int64_t at; bool is; } last[2];
     struct timespec t = {0};
     clock_gettime(CLOCK_MONOTONIC, &t);
     const int64_t now = t.tv_sec * 1000000000ll + t.tv_nsec;
-    if (last[side].at && (now - last[side].at < 100000000 || now - last[!side].at < 5000000)) return last[side].is; // and never about both hands in one frame
+    if (last[side].at && (now - last[side].at < 100000000 || now - last[!side].at < 5000000)) return last[side].is;
     last[side].at = now;
     uint64_t ped[2] = {0}, thing[2] = {0}, there[1] = {0};
     if (!w.mode || !call(PLAYER_PED_ID, NULL, 0, ped, 2) || !(ped[0] | ped[1])) return last[side].is = false;
@@ -715,7 +668,6 @@ bool weapon_in_hand(int side) {
 }
 bool weapon_carries(int side) { return w.motion.step == RELOAD_CARRY && side == weapon_left_handed(); }
 
-// One question at each look, so that no frame waits for many. True: all is said of this gun.
 static bool ask_parts(const gun *g) {
     static const char *const BONES[] = {"WAPClip", "WAPClip_2", "AAPClip", "Gun_Magazine", "Gun_Clip", "Gun_Mag", "w_magazine", "w_clip", "magazine", "mag", "clip",
                                         "Gun_GripR", "Gun_Muzzle", "Gun_VFX_Eject"};
@@ -724,7 +676,7 @@ static bool ask_parts(const gun *g) {
     const uint64_t ped[] = {g->ped[0], g->ped[1], 0};
     const int at = parts.next++;
     if (at == GUN) {
-        say(PENGVIN_LOG_INFO, "parts: asking the game what gun %08x is made of", g->weapon); // before the first unproven call
+        say(PENGVIN_LOG_INFO, "parts: asking the game what gun %08x is made of", g->weapon);
         *parts.found = '\0';
         if (!ask(GET_CURRENT_PED_WEAPON_ENTITY_INDEX, ped, 3, parts.gun, 2)) memset(parts.gun, 0, sizeof parts.gun);
     } else if (at == RIGHT) {
@@ -739,7 +691,7 @@ static bool ask_parts(const gun *g) {
         strncpy((char *)&name, BONES[at - FIRST_BONE], sizeof name - 1);
         const uint64_t args[] = {of[0], of[1], (uintptr_t)&name};
         uint64_t there[1] = {0}, index[1] = {0};
-        if (!ask(DOES_ENTITY_EXIST, args, 2, there, 1) || !(there[0] & 0xFF)) return parts.asked_of = 0, false; // put away meanwhile: from the start
+        if (!ask(DOES_ENTITY_EXIST, args, 2, there, 1) || !(there[0] & 0xFF)) return parts.asked_of = 0, false;
         const size_t end = strlen(parts.found);
         if (ask(GET_ENTITY_BONE_INDEX_BY_NAME, args, 3, index, 1) && (int32_t)index[0] >= 0)
             snprintf(parts.found + end, sizeof parts.found - end, " %s %d", BONES[at - FIRST_BONE], (int32_t)index[0]);
@@ -778,16 +730,11 @@ static void look_at_parts(bool same, float passed) {
     parts.empty = !g->clip;
 }
 
-// ---- Only the hand loads a gun whose magazine is out
-//
-// The game is asked to leave its reload alone in every frame of that. The control's name is proven for another control (the log
-// counts the shots by it); that this function takes it the same way is only likely, from its name. So the rounds are
-// watched too: what the game loads all the same is taken out again.
-#define DISABLE_CONTROL_ACTION 0xF863094301664992u // (0, the control, true)
+#define DISABLE_CONTROL_ACTION 0xF863094301664992u
 #define INPUT_RELOAD 0xE30CD707u
 
 static void keep_out(reload_input *in, bool loading, float passed) {
-    static struct { int clip, count, before, frames; float still; } own; // the game's numbers since it loaded the gun, and its count before
+    static struct { int clip, count, before, frames; float still; } own;
     const bool out = w.motion.step != RELOAD_REST && in->mode == RELOAD_FULL && in->kind == WEAPON_MAGAZINE && in->weapon == w.motion.weapon;
     if (!out) {
         w.kept_out = 0;
@@ -797,20 +744,19 @@ static void keep_out(reload_input *in, bool loading, float passed) {
     ask(DISABLE_CONTROL_ACTION, control, 3, NULL, 0);
     const bool comes_out = loading && w.load.out, loaded = !loading && w.now.clip > w.motion.clip;
     if (tally_of(w.now.ammo)->counts != TOGETHER || (loaded && w.kept_out >= MOST_OUT)) return;
-    if (w.now.only_reloads) in->stop = NULL; // the motion goes on, whatever the character plays at
+    if (w.now.only_reloads) in->stop = NULL;
     if (comes_out) in->clip = w.motion.clip;
     if (!loaded) {
         if (!loading) own.before = w.now.count, own.frames = 0, own.still = 0, own.clip = -1;
         return;
     }
-    // Its count may follow some frames late: nothing is changed before both numbers stand still.
     const bool moves = own.clip != w.now.clip || own.count != w.now.count;
     own.clip = w.now.clip, own.count = w.now.count;
     own.frames = moves ? 0 : own.frames + 1;
     own.still = moves ? 0 : own.still + passed;
     in->clip = w.motion.clip;
     if ((own.frames < STILL_FRAMES || own.still < STILL_SECONDS)) return;
-    if (own.count != own.before) { // something else happened too: then it stays as the game has it
+    if (own.count != own.before) {
         say(PENGVIN_LOG_INFO, "reload: the game loaded the gun by itself, %d to %d, and its count went from %d to %d: left alone", w.motion.clip, own.clip, own.before, own.count);
         w.kept_out = MOST_OUT;
         return;
@@ -819,14 +765,9 @@ static void keep_out(reload_input *in, bool loading, float passed) {
     take_out(w.motion.clip);
 }
 
-bool weapon_out(void) { // what the reload knows by itself, else whatever is in that hand
+bool weapon_out(void) {
     return w.on && w.awake > 0 ? w.known && w.now.held : weapon_in_hand(weapon_left_handed() ? 0 : 1);
 }
-
-// ---- Never out of ammunition: for practising
-//
-// Only the count is filled, so the magazine still runs empty and is changed by hand. Never while a load runs or ammunition is
-// in the hand: a load accounts for every change of the count.
 
 static void never_out(const model *m, float passed) {
     w.fill_wait -= w.fill_wait > 0 ? passed : 0;
@@ -849,10 +790,8 @@ static void never_out(const model *m, float passed) {
     w.fill_wait = 1;
     read_count(&w.now);
     w.most = w.now.count;
-    w.base = w.now, w.shots = 0, w.still = 0; // no shot is judged across it
+    w.base = w.now, w.shots = 0, w.still = 0;
 }
-
-// ---- Once per game frame
 
 static void forget(void) {
     w.motion = (reload){.stale = true};
@@ -863,7 +802,7 @@ static void forget(void) {
 void weapon_tick(double dt, bool player_ready) {
     if (!w.mode) return;
     w.frame += w.frame + 1 ? 1 : 2;
-    load_tick(dt, player_ready); // goes on whatever the player turns off or puts down
+    load_tick(dt, player_ready);
     const uint32_t mode = w.given_up ? RELOAD_OFF : host->config.get_choice(host->config.ctx, w.mode);
     const bool on = (mode > RELOAD_OFF && mode < RELOAD_MODES);
     controllers_want(on);
@@ -880,7 +819,7 @@ void weapon_tick(double dt, bool player_ready) {
     controllers_see(&in.view);
     if (in.view.hand[0].held || in.view.hand[1].held) w.awake = AWAKE_SECONDS;
     else if (w.awake > 0) w.awake -= dt > 0 ? (float)dt : 0;
-    if (!(w.awake > 0) || !player_ready) { // nobody to reload, or nothing to reload with: glasses end here
+    if (!(w.awake > 0) || !player_ready) {
         if (w.motion.step != RELOAD_REST)
             say(PENGVIN_LOG_INFO, "reload: ended without a round: %s", player_ready ? "the controllers are gone" : "the player is gone");
         if (w.known || w.motion.step != RELOAD_REST) forget();
@@ -918,7 +857,7 @@ void weapon_tick(double dt, bool player_ready) {
         in.clip = w.now.clip;
         in.capacity = m->capacity;
         in.spare = spare(&w.now);
-        if (!in.spare && in.clip >= in.capacity && w.now.count > in.clip) in.spare = w.now.count - in.clip; // nothing moves into a full gun, however it is counted
+        if (!in.spare && in.clip >= in.capacity && w.now.count > in.clip) in.spare = w.now.count - in.clip;
         in.stop = w.now.stop;
         in.held = w.now.held;
     } else {
@@ -928,7 +867,7 @@ void weapon_tick(double dt, bool player_ready) {
     in.slide = host->config.get_bool(host->config.ctx, w.slide);
     in.pouch = w.pouch ? (int)host->config.get_choice(host->config.ctx, w.pouch) : POUCH_AT_HIP;
     if (w.known) keep_out(&in, loading, passed);
-    if (loading) w.motion.clip = in.clip; // our own rounds are not the game's reload
+    if (loading) w.motion.clip = in.clip;
     const reload_step before = w.motion.step;
     reload_output out;
     play_share(&in, &w.motion);
@@ -936,13 +875,13 @@ void weapon_tick(double dt, bool player_ready) {
     reload_update(&w.motion, &in, &out);
     play_gun_open(w.motion.step != RELOAD_REST && in.mode == RELOAD_FULL && in.kind != WEAPON_SHELLS);
     if (w.motion.dry && w.motion.step == RELOAD_OPEN && before == RELOAD_REST) say(PENGVIN_LOG_INFO, "reload: the gun ran dry with %d in it: its magazine falls out", in.clip);
-    if (before == RELOAD_CARRY && w.motion.step != before) { // whether the player can have seen it, and what became of it
+    if (before == RELOAD_CARRY && w.motion.step != before) {
         const hands_shown seen = hands_carry_shown();
         say(PENGVIN_LOG_INFO, "reload: it was in the hand for %.1f s and came to %.2f m from where it goes in; drawn %u times, %u of them in view, %u in the game's picture",
             (double)w.motion.carried, (double)fminf(w.motion.nearest, 9), seen.drawn, seen.in_view, seen.in_picture);
         if (out.cue == CUE_DROP && !out.stopped) say(PENGVIN_LOG_INFO, "reload: put away with the gun's button");
     } else if (before != RELOAD_CARRY && w.motion.step == RELOAD_CARRY) {
-        hands_carry_shown(); // from none
+        hands_carry_shown();
     }
     if (out.stopped) say(PENGVIN_LOG_INFO, "reload: ended without a round: %s", out.stopped);
     if (out.fresh) {
@@ -957,7 +896,7 @@ void weapon_tick(double dt, bool player_ready) {
     if (out.cue == CUE_MISS)
         say(PENGVIN_LOG_INFO, "reload: the hand closed where there is no ammunition: %.2f m to its side of the head, %.2f below it, %.2f before it",
             (double)w.motion.beside.x, (double)-w.motion.beside.y, (double)w.motion.beside.z);
-    if (out.tried && out.cue != CUE_MISS && w.tried++ < 40) // what a player who gets no magazine did, and why
+    if (out.tried && out.cue != CUE_MISS && w.tried++ < 40)
         say(PENGVIN_LOG_INFO, "reload: the hand closed at the waist, %.2f m to its side, %.2f below the eyes, %.2f before them: %s (%d of %d in the gun, %d beside it)",
             (double)w.motion.beside.x, (double)-w.motion.beside.y, (double)w.motion.beside.z,
             w.motion.step == RELOAD_CARRY ? "it has ammunition" : w.motion.in_pouch ? "there is none for it" : "not where the ammunition is", in.clip, in.capacity, in.spare);

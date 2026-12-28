@@ -1,8 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_mat.h — internal: small vector and column-major 4x4 helpers (Rodrigues'
- * rotation, the quaternion's rotation matrix, the rigid inverse). Not a public header. */
 #ifndef HANDSKIT_HK_MAT_H
 #define HANDSKIT_HK_MAT_H
 
@@ -41,7 +39,6 @@ static inline void hk_v3_cross(const float a[3], const float b[3], float o[3])
     r[2] = a[0] * b[1] - a[1] * b[0];
     memcpy(o, r, sizeof(r));
 }
-/* Normalised; a vector shorter than 1e-12 becomes zero. */
 static inline void hk_v3_norm(const float a[3], float o[3])
 {
     const float l = sqrtf(hk_v3_dot(a, a));
@@ -59,7 +56,6 @@ static inline void hk_m4_identity(float m[16])
         m[i] = (i % 5 == 0) ? 1.0f : 0.0f;
     }
 }
-/* o = a x b; o may alias a or b. */
 static inline void hk_m4_mul(const float a[16], const float b[16], float o[16])
 {
     float r[16];
@@ -82,7 +78,6 @@ static inline void hk_m4_translation(const float t[3], float m[16])
     m[13] = t[1];
     m[14] = t[2];
 }
-/* Rotation of `radians` about the axis (normalised here), right-handed. */
 static inline void hk_m4_rotation(const float axis[3], float radians, float m[16])
 {
     float a[3];
@@ -122,7 +117,6 @@ static inline void hk_m4_from_basis(const float x[3], const float y[3], const fl
     m[8] = z[0], m[9] = z[1], m[10] = z[2], m[11] = 0.0f;
     m[12] = o[0], m[13] = o[1], m[14] = o[2], m[15] = 1.0f;
 }
-/* The inverse of a rigid transform: the rotation transposed, the translation -R^T t. o may not alias m. */
 static inline void hk_m4_rigid_inverse(const float m[16], float o[16])
 {
     int c, row;
@@ -139,7 +133,6 @@ static inline void hk_m4_rigid_inverse(const float m[16], float o[16])
     o[13] = -ti[1];
     o[14] = -ti[2];
 }
-/* The rotation matrix of the unit quaternion (x, y, z, w), row-major R[r][c]. */
 static inline void hk_quat_r33(const float q[4], float R[3][3])
 {
     const float xx = q[0] * q[0], yy = q[1] * q[1], zz = q[2] * q[2];
@@ -150,4 +143,4 @@ static inline void hk_quat_r33(const float q[4], float R[3][3])
     R[2][0] = 2.0f * (xz - wy), R[2][1] = 2.0f * (yz + wx), R[2][2] = 1.0f - 2.0f * (xx + yy);
 }
 
-#endif /* HANDSKIT_HK_MAT_H */
+#endif

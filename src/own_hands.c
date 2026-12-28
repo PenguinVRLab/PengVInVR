@@ -1,24 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The character's own arms, put where the controllers are, in first person.
-//
-// The game poses every skeleton in one function. After it has posed the player's, the turns of upper arm, forearm and hand are
-// written anew, and those of the fingers of a hand that holds no gun; and the game's own update of the skeleton is run once more,
-// so that everything that hangs on the hand, the gun too, goes with it. The places and the skeleton's layout,
-// for the game's version 1.0.2.1:
-//
-//   POSE(skeleton)                      poses it; may run on several threads, a skeleton on one at a time
-//   UPDATE(skeleton)                    works out the bones' places from their turns
-//   WORLD_PLACE(skeleton, out, bone)    where a bone is in the world
-//   BONE_INDEX(skeleton, name, out)     by the hash of the bone's name
-//
-//   skeleton + 0x00  its buffer: per slot 12 floats against the bone it hangs on (turn, place, scale), n of them; one more;
-//                    n in the character's own space; then a slot for each bone, 16 bits, below 0 for none
-//   skeleton + 0x18, + 0x198  what each bone hangs on, the first n0 bones and the others
-//   skeleton + 0x1D0, + 0x1D4, + 0x1D8  n0, how many bones, n
-//
-// The script thread works out where the hands are to be in the character's own space, once per frame, and asks the game what it
-// may ask only there. The posing thread only does the sums of limb.c.
 #define _GNU_SOURCE
 #include "own_hands.h"
 
@@ -35,33 +16,33 @@
 #include <string.h>
 #include <time.h>
 
-#define TITLE_TIMESTAMP 1794606036u // 1.0.2.1
+#define TITLE_TIMESTAMP 1794606036u
 #define POSE 0x04DA5740u
 #define UPDATE 0x04DA4DB0u
 #define WORLD_PLACE 0x04FB4F10u
 #define BONE_INDEX 0x000746E0u
-#define PLAYER 0x0AB56E38u    // the address of the player's body
-#define SKELETON_OF 0xA8u     // in the body's table of functions: gives its skeleton
-#define IMAGE_SIZE 184995840u // the game's
+#define PLAYER 0x0AB56E38u
+#define SKELETON_OF 0xA8u
+#define IMAGE_SIZE 184995840u
 
-#define ASK_NS 100000000    // between questions about the player
-#define BIND_NS 500000000   // and about the skeleton
-#define FRESH_NS 250000000  // an order, a camera and a controller are nothing after this
-#define COME 0.2f           // seconds from the game's pose to the controllers, and back
-#define TOLD_EVERY 5.0      // seconds
+#define ASK_NS 100000000
+#define BIND_NS 500000000
+#define FRESH_NS 250000000
+#define COME 0.2f
+#define TOLD_EVERY 5.0
 
-#define LONGEST 1.3f       // the arm grows so much at most, where the player's hand is further than the character's reaches
-#define CLOSES 0.12f       // seconds from the fingers of the game's pose to the player's
-#define KNUCKLE_FROM 0.055f // metres from the wrist: what is nearer is a bone within the palm
-#define RELAXED 0.12f      // how far an open hand is closed
+#define LONGEST 1.3f
+#define CLOSES 0.12f
+#define KNUCKLE_FROM 0.055f
+#define RELAXED 0.12f
 
 enum { GAMES_OWN, FREE_HAND, BOTH_HANDS, CHOICES };
 enum { LEFT, RIGHT };
 
 typedef struct {
-    float r[3][3], at[3]; // right, forward, up in the world; the place within a sector or not, see nearby()
-    float look[3][3];     // the game's own camera, which its gun points along
-    float picture[4];     // in the room
+    float r[3][3], at[3];
+    float look[3][3];
+    float picture[4];
     int64_t when;
 } drawn;
 
@@ -69,59 +50,56 @@ typedef struct {
     int64_t when;
     uintptr_t skeleton;
     int32_t n, count;
-    int16_t slot[2][LIMB_BONES], hangs[2][LIMB_BONES], knuckle[2][2]; // knuckles: of the index and the little finger; -1: not known
+    int16_t slot[2][LIMB_BONES], hangs[2][LIMB_BONES], knuckle[2][2];
     float weight[2];
-    float fist[2][3], barrel[2][3], thumb[2][3], elbow[2][3]; // in the character's own space
-    float look[4]; // the turn of the gun's frame while it is known to point along the game's look
+    float fist[2][3], barrel[2][3], thumb[2][3], elbow[2][3];
+    float look[4];
     uint32_t gun_hand, points;
-    uint32_t holds[2]; // a gun is in it: its fingers are the game's
-    int16_t joint[2][FINGERS][FINGER_JOINTS], under[2][FINGERS][FINGER_JOINTS]; // slots, and those of what each joint hangs on; -1: none
-    float fingers[2], closed[2][3], around[2]; // how much the fingers are the player's; thumb, index, the others: 0 open, 1 closed
-    float seen[2][HAND_NUMBERS];               // the controllers these were, from the head in the room: the place, and the turn
+    uint32_t holds[2];
+    int16_t joint[2][FINGERS][FINGER_JOINTS], under[2][FINGERS][FINGER_JOINTS];
+    float fingers[2], closed[2][3], around[2];
+    float seen[2][HAND_NUMBERS];
 } order;
 
 typedef struct {
     int64_t when;
     float wrist[2][3], reach[2];
-    float games[2][3]; // where the game itself had the wrist
-    uint32_t asked[2], turned[2]; // turned: the hand's own way, not only its place
+    float games[2][3];
+    uint32_t asked[2], turned[2];
     float seen[2][HAND_NUMBERS];
     hand_shape shape[2];
 } report;
 
-// One thread writes, another reads and never waits.
 #define WORDS 256
 typedef struct {
-    atomic_uint version; // odd while it is being written
+    atomic_uint version;
     _Atomic uint32_t words[WORDS];
 } board;
 _Static_assert(sizeof(order) <= WORDS * 4 && sizeof(drawn) <= WORDS * 4 && sizeof(report) <= WORDS * 4, "a board is too small");
 
 static struct {
     pengvin_config_id_t which;
-    bool tried, holds; // the game's function is held
-    atomic_bool open;  // the posing threads are to look
+    bool tried, holds;
+    atomic_bool open;
     _Atomic uintptr_t skeleton;
     board camera, order, report;
     atomic_uint poses, faults;
 
-    // The script thread's.
     order is;
     uintptr_t body;
     float weight[2];
     int64_t asked, bound, idle_since;
     bool may, told_bones, told_refused, told_far;
-    uint16_t bones[2][LIMB_BONES], root[3]; // root: both shoulders and the hips
-    struct { uintptr_t skeleton, buffer; int32_t count; int tries; } fingers_of; // where they were looked for
-    float fingers[2]; // as in the order
+    uint16_t bones[2][LIMB_BONES], root[3];
+    struct { uintptr_t skeleton, buffer; int32_t count; int tries; } fingers_of;
+    float fingers[2];
     double since_told;
     struct { double off, wanted; unsigned times, astray, blind; } sums;
 
-    // The posing thread's.
-    struct { int16_t slot; bool moved; float ours[7], games[7]; } items[2][LIMB_BONES + FINGERS * FINGER_JOINTS]; // turn and place, written last, and what the game had there
+    struct { int16_t slot; bool moved; float ours[7], games[7]; } items[2][LIMB_BONES + FINGERS * FINGER_JOINTS];
     int written[2];
-    uintptr_t wrote; // the skeleton they are in; 0: none
-    float grip[4];   // the hand's turn within the gun's frame
+    uintptr_t wrote;
+    float grip[4];
     float steady[4];
     int steadies;
     bool gripped;
@@ -188,10 +166,8 @@ static float unit(float v[3]) {
     return one;
 }
 
-// ---- The posing thread
-
 static uintptr_t slot_at(uintptr_t buffer, int slot) { return buffer + (uintptr_t)slot * 48; }
-static void read_own(uintptr_t buffer, int n, int slot, float turn[4], float at[3]) { // in the character's own space
+static void read_own(uintptr_t buffer, int n, int slot, float turn[4], float at[3]) {
     const uintptr_t from = slot_at(buffer, n + 1 + slot);
     if (turn) memcpy(turn, (const void *)from, 16);
     if (at) memcpy(at, (const void *)(from + 16), 12);
@@ -201,7 +177,6 @@ static void update(uintptr_t skeleton) {
     ((update_fn)(host->title_base + UPDATE))(skeleton);
 }
 
-// The way from the wrist to the knuckles, and from the little finger to the index. False: not known.
 static bool palm_of(const order *w, uintptr_t buffer, int side, const float wrist[3], float along[3], float across[3]) {
     const int16_t *k = w->knuckle[side];
     if (k[0] < 0 || k[1] < 0) return false;
@@ -213,7 +188,6 @@ static bool palm_of(const order *w, uintptr_t buffer, int side, const float wris
     return length > 0.03f && length < 0.2f && width > 0.02f && width < 0.15f && fabsf(dot(along, across)) < 0.7f;
 }
 
-// A bone's turn and place against the one it hangs on are written, and what the game had there is kept.
 static void write_bone(int side, uintptr_t buffer, int slot, const float turn[4], const float shift[3]) {
     __typeof__(o.items[0][0]) *it = &o.items[side][o.written[side]++];
     void *local = (void *)slot_at(buffer, slot);
@@ -225,7 +199,6 @@ static void write_bone(int side, uintptr_t buffer, int slot, const float turn[4]
     memcpy(local, it->ours, it->moved ? sizeof it->ours : 16);
 }
 
-// The fingers as the player's are. hand: as the game has it; the fingers go with it wherever it is put.
 static void pose_fingers(const order *w, uintptr_t buffer, int side, const limb_bone *hand, const float along[3], const float palm[3], report *r) {
     float own[4], back[4];
     if (!turn_of_two(along, (const float[3]){palm[1] * along[2] - palm[2] * along[1], palm[2] * along[0] - palm[0] * along[2], palm[0] * along[1] - palm[1] * along[0]}, own)) return;
@@ -247,14 +220,13 @@ static void pose_fingers(const order *w, uintptr_t buffer, int side, const limb_
     }
 }
 
-// The gun's frame: x where it points, y up.
 static void grip_of(const order *w, const float hand[4]) {
     float back[4], is[4];
     turn_back(w->look, back);
     turn_times(back, hand, is);
     float same = 0;
     for (int i = 0; i < 4; i++) same += is[i] * o.steady[i];
-    o.steadies = fabsf(same) > 0.99985f ? o.steadies + 1 : 0; // two degrees
+    o.steadies = fabsf(same) > 0.99985f ? o.steadies + 1 : 0;
     if (!o.steadies) memcpy(o.steady, is, sizeof is);
     if (o.steadies < 12) return;
     if (!o.gripped) say(PENGVIN_LOG_INFO, "own hands: how the gun lies in the hand is known now");
@@ -267,9 +239,8 @@ static void pose(const order *w) {
     uintptr_t buffer;
     int32_t n, count;
     memcpy(&buffer, (const void *)skeleton, 8), memcpy(&count, (const void *)(skeleton + 0x1D4), 4), memcpy(&n, (const void *)(skeleton + 0x1D8), 4);
-    if (n != w->n || count != w->count || buffer < 0x10000) return; // it is made anew: the script thread will see
+    if (n != w->n || count != w->count || buffer < 0x10000) return;
     atomic_fetch_add_explicit(&o.poses, 1, memory_order_relaxed);
-    // A pose the game did not write anew has ours in it still. Its own goes back first. It may write a turn anew and leave the place.
     bool again = false;
     for (int side = 0; side < 2 && o.wrote == skeleton; side++)
         for (int i = 0; i < o.written[side]; i++) {
@@ -278,7 +249,7 @@ static void pose(const order *w) {
             if (o.items[side][i].moved && memcmp(local + 4, o.items[side][i].ours + 4, 12) == 0) memcpy(local + 4, o.items[side][i].games + 4, 12), again = true;
         }
     if (again) update(skeleton);
-    static report r; // the posing threads take turns at one skeleton
+    static report r;
     memset(&r, 0, sizeof r);
     r.when = now_ns();
     bool wrote = false;
@@ -296,7 +267,6 @@ static void pose(const order *w) {
         if (side == (int)w->gun_hand && w->points && holds) grip_of(w, hand->turn);
         if (!(w->weight[side] > 0)) continue;
         memcpy(wish.elbow, w->elbow[side], sizeof wish.elbow);
-        // How the hand is turned: as it lies on the gun, where that is known; else by its knuckles.
         float along[3], across[3], palm[3] = {0}, from[4], to[4], by[4], back[4];
         const bool known = palm_of(w, buffer, side, hand->at, along, across);
         r.turned[side] = 1;
@@ -312,7 +282,6 @@ static void pose(const order *w) {
         }
         if (known) cross(side == RIGHT ? across : along, side == RIGHT ? along : across, palm), unit(palm);
         if (known) pose_fingers(w, buffer, side, hand, along, palm, &r);
-        // The fist's middle goes to the controller, so the wrist goes behind it.
         turn_back(hand->turn, back);
         turn_times(wish.turn, back, by);
         if (!known) minus(hand->at, wish.bone[FORE].at, along), unit(along);
@@ -347,8 +316,6 @@ __attribute__((ms_abi)) void pvvr_posed(uintptr_t skeleton) {
     say(PENGVIN_LOG_ERROR, "own hands: a fault (%u, at %llx); the hands stay the game's from here on", signal, (unsigned long long)where);
 }
 
-// ---- The camera threads
-
 void own_hands_camera(const float written[], const float look[], const float picture[4]) {
     if (!atomic_load_explicit(&o.open, memory_order_relaxed)) return;
     drawn d = {.when = now_ns()};
@@ -365,16 +332,12 @@ unsigned own_hands_shown(float seen[2][HAND_NUMBERS]) {
     return r.asked[LEFT] | r.asked[RIGHT] << 1;
 }
 
-// ---- Any thread
-
 bool own_hands_shape(int side, hand_shape *shape) {
     report r;
     if (!get(&o.report, &r, sizeof r) || now_ns() - r.when > FRESH_NS || !r.asked[side] || !r.shape[side].fingers) return false;
     *shape = r.shape[side];
     return true;
 }
-
-// ---- The script thread
 
 static bool safe(uintptr_t at, void *into, size_t bytes) { return at >= 0x10000 && host->memory.read(at, into, bytes); }
 static uintptr_t pointer(uintptr_t at) {
@@ -383,7 +346,7 @@ static uintptr_t pointer(uintptr_t at) {
 }
 static bool in_image(uintptr_t at) { return at >= host->title_base && at < host->title_base + IMAGE_SIZE; }
 
-static uint32_t name_of(const char *s) { // as the game hashes names
+static uint32_t name_of(const char *s) {
     uint32_t h = 0;
     for (; *s; s++) h += (uint8_t)*s, h += h << 10, h ^= h >> 6;
     h += h << 3, h ^= h >> 11, h += h << 15;
@@ -399,7 +362,6 @@ static int bone_named(uintptr_t skeleton, const char *name, int count) {
     return index >= 0 && index < count ? index : -1;
 }
 
-// Where a bone is in the world. The game may count from a sector of 32 metres, or not.
 static bool world_place(uintptr_t skeleton, int bone, float at[3]) {
     _Alignas(16) float place[4] = {NAN, NAN, NAN, NAN};
     uint64_t rax = 0;
@@ -409,13 +371,12 @@ static bool world_place(uintptr_t skeleton, int bone, float at[3]) {
     memcpy(at, place, 12);
     return isfinite(at[0] + at[1] + at[2]);
 }
-// From one place to another, whichever sectors they are counted from; they are no 16 metres apart. Two bones may be in two sectors.
 static void nearby(const float from[3], const float to[3], float out[3]) {
     minus(to, from, out);
-    for (int i = 0; i < 2; i++) out[i] -= 32 * roundf(out[i] / 32); // not remainderf: see reload.c
+    for (int i = 0; i < 2; i++) out[i] -= 32 * roundf(out[i] / 32);
 }
 
-static struct { uintptr_t at, buffer; int32_t n, count; uint32_t n0; } body; // the skeleton as last read
+static struct { uintptr_t at, buffer; int32_t n, count; uint32_t n0; } body;
 
 static int slot_of(int bone) {
     int16_t slot = -1;
@@ -446,10 +407,7 @@ static bool open_skeleton(uintptr_t skeleton) {
             body.count <= 4096 && body.n0 <= (uint32_t)body.count && safe(slot_at(body.buffer, 2 * body.n + 1) + (uintptr_t)body.count * 2 - 8, &last, 8));
 }
 
-// The knuckles of index and little finger, and the joints of all of them. By name: finger 0 is the thumb. The first bone of a finger may
-// be the one within the palm, so its joints are counted from the first that is a palm away. Where the names are none, the knuckles are
-// found by where they are, and the fingers stay the game's.
-static bool hangs_below(int bone, int over) { // over is what it hangs on, or what that hangs on, and so on
+static bool hangs_below(int bone, int over) {
     for (int up = 0; up < 4 && bone >= 0; up++) if ((bone = hangs_on(bone)) == over) return true;
     return false;
 }
@@ -494,7 +452,6 @@ static bool find_knuckles(int side, int hand, int found[2]) {
         if (wide > 0.02f && wide < 0.15f && away[INDEX] < 0.2f && away[LITTLE] < 0.2f) return true;
     }
     memset(w->joint[side], -1, sizeof w->joint[side]);
-    // What hangs on the hand: the two furthest from each other of those a palm away. The thumb is nearer, on the index's side.
     int many = 0, thumb = -1;
     struct { int bone; float at[3]; } far[16];
     float thumb_at[3], nearest = 0;
@@ -515,7 +472,7 @@ static bool find_knuckles(int side, int hand, int found[2]) {
             const float wide = sqrtf(dot(between, between));
             if (wide > widest && wide < 0.12f && dot(to_a, to_a) < dot(to_b, to_b)) widest = wide, found[0] = far[a].bone, found[1] = far[b].bone;
         }
-    if (found[0] < 0) { // for whoever reads the log: what there is
+    if (found[0] < 0) {
         char line[200] = "";
         for (int bone = 0, told = 0; bone < body.count && told < 14; bone++) {
             float at[3];
@@ -529,7 +486,6 @@ static bool find_knuckles(int side, int hand, int found[2]) {
     return found[0] >= 0;
 }
 
-// Everything about the skeleton that stays as it is. False: the player has none that is understood.
 static bool bind(uintptr_t player) {
     const uintptr_t getter = pointer(pointer(player) + SKELETON_OF);
     uint64_t skeleton = 0;
@@ -554,7 +510,6 @@ static bool bind(uintptr_t player) {
         const int hips = bone_named(skeleton, "skel_pelvis", body.count);
         if (hips < 0) why = "it has no hips";
         o.root[0] = o.bones[LEFT][UPPER], o.root[1] = o.bones[RIGHT][UPPER], o.root[2] = (uint16_t)hips;
-        // Where they are does not change, so they are looked for once in a skeleton; or some more times, when it is not all there yet.
         __typeof__(o.fingers_of) *last = &o.fingers_of;
         const bool same = last->skeleton == skeleton && last->buffer == body.buffer && last->count == body.count;
         if (!same) *last = (__typeof__(o.fingers_of)){skeleton, body.buffer, body.count, 0};
@@ -579,7 +534,6 @@ static bool bind(uintptr_t player) {
     return true;
 }
 
-// How the character stands in the world: own space to world, by three of its bones in both and a hand to check it.
 static bool standing(float turn[4], float own_from[3], float world_from[3]) {
     float own[4][3], world[4][3], a[3], b[3], in_own[4], in_world[4], back[4];
     const int bone[4] = {o.root[0], o.root[1], o.root[2], o.bones[RIGHT][HAND]};
@@ -597,7 +551,6 @@ static bool standing(float turn[4], float own_from[3], float world_from[3]) {
     return dot(a, a) < 0.05f * 0.05f;
 }
 
-// A direction in the room, or a place in it from the head, as this frame's camera has it in the world.
 static void room_to_world(const drawn *d, const float from_picture[4], const float room[3], float world[3]) {
     float p[3];
     view_rotate(from_picture, room, p);
@@ -616,7 +569,6 @@ bool own_hands_in_world(const float from_head[3], float world[3]) {
 
 static void to_own(const float back[4], const float world[3], float out[3]) { turn_vector(back, world, out); }
 
-// Where the hands are to be. False: this frame nobody can say.
 static bool place_hands(order *w, const reload_view *v) {
     drawn d;
     if (!get(&o.camera, &d, sizeof d) || now_ns() - d.when > FRESH_NS) return false;
@@ -625,7 +577,7 @@ static bool place_hands(order *w, const reload_view *v) {
     turn_back(stands, back);
     nearby(world_from, d.at, away);
     const float far = sqrtf(dot(away, away));
-    if (!(far < 2)) { // the camera is not this character's
+    if (!(far < 2)) {
         if (!o.told_far) say(PENGVIN_LOG_WARN, "own hands: the camera is %.1f m from the character's shoulder: the hands stay the game's", (double)far);
         o.told_far = true;
         return false;
@@ -645,9 +597,9 @@ static bool place_hands(order *w, const reload_view *v) {
         const reload_hand *hand = &v->hand[side];
         const float way[4] = {hand->way.x, hand->way.y, hand->way.z, hand->way.w};
         float in_room[3][3] = {{hand->at.x - v->head.x, hand->at.y - v->head.y, hand->at.z - v->head.z}}, out[3][3];
-        view_rotate(way, (const float[3]){0, -1, 0}, in_room[1]); // the barrel, as aim.c has it
-        view_rotate(way, (const float[3]){0, 0, -1}, in_room[2]); // out of the fist at the thumb
-        for (int i = 0; i < 3; i++) { // room, picture, world, character
+        view_rotate(way, (const float[3]){0, -1, 0}, in_room[1]);
+        view_rotate(way, (const float[3]){0, 0, -1}, in_room[2]);
+        for (int i = 0; i < 3; i++) {
             float world[3];
             room_to_world(&d, from_picture, in_room[i], world);
             to_own(back, world, out[i]);
@@ -666,7 +618,7 @@ static bool place_hands(order *w, const reload_view *v) {
         const float grip = fminf(fmaxf(hand->squeeze, 0), 1), pull = fminf(fmaxf(hand->trigger, 0), 1), rest = RELAXED + (1 - RELAXED) * grip;
         w->holds[side] = weapon_in_hand(side);
         w->closed[side][THUMB] = w->closed[side][2] = rest;
-        w->closed[side][INDEX] = RELAXED + (1 - RELAXED) * pull; // its own finger: a fist is grip and trigger
+        w->closed[side][INDEX] = RELAXED + (1 - RELAXED) * pull;
         w->around[side] = weapon_carries(side);
     }
     float points[3], over[3];
@@ -676,11 +628,9 @@ static bool place_hands(order *w, const reload_view *v) {
     return true;
 }
 
-// For the log: what goes with the game's own wrist and not with the arm that is moved, as a watch would that hangs on something else.
-// It is a bone that is near where the game has the wrist, wherever that goes, and does not hang below the arm.
-#define BEHIND_EVERY 0.25 // seconds
-#define BEHIND_NEAR 0.10f // metres
-#define BEHIND_SEEN 8     // times in a row
+#define BEHIND_EVERY 0.25
+#define BEHIND_NEAR 0.10f
+#define BEHIND_SEEN 8
 #define MOST_BONES 4096
 static void left_behind(double dt) {
     static struct { double wait; bool told[2]; int looks[2]; float least[2][3], most[2][3]; uint8_t seen[2][MOST_BONES]; uintptr_t skeleton; } b;
@@ -696,7 +646,7 @@ static void left_behind(double dt) {
         float off[3];
         if (b.told[side] || !r.asked[side]) continue;
         minus(r.games[side], r.wrist[side], off);
-        if (dot(off, off) < 0.15f * 0.15f) continue; // too near to tell the two apart
+        if (dot(off, off) < 0.15f * 0.15f) continue;
         if (!have && (body.n > 2048 || body.count > MOST_BONES || !safe(slot_at(body.buffer, body.n + 1), own, (size_t)body.n * 48) ||
                       !safe(slot_at(body.buffer, 2 * body.n + 1), slots, (size_t)body.count * 2))) return;
         have = true;
@@ -724,7 +674,6 @@ static void left_behind(double dt) {
     }
 }
 
-// Whether the hands came where they were put, for the log: the game may move them again after it has posed them.
 static void measure(double dt) {
     report r;
     if (get(&o.report, &r, sizeof r) && now_ns() - r.when < FRESH_NS)
@@ -752,7 +701,7 @@ static void measure(double dt) {
 }
 
 static bool hold_pose(void) {
-    static const struct { uint32_t at; uint64_t sum; } PLACES[] = { // of the first 12 bytes of each
+    static const struct { uint32_t at; uint64_t sum; } PLACES[] = {
         {POSE, 0x045AA609D2BDB0DEu}, {UPDATE, 0x45FC472F7487B774u}, {WORLD_PLACE, 0xA28A82D30DE0AD1Fu}, {BONE_INDEX, 0x045AA609D2BDB0DEu}};
     if (host->title_timestamp != TITLE_TIMESTAMP || host->size < offsetof(pengvin_host_api_t, detours) + sizeof host->detours || !host->detours.install ||
         !host->memory_ext.run_guarded || !host->memory.call_win64) {
@@ -780,7 +729,7 @@ void own_hands_tick(double dt, bool player_ready) {
     const float passed = dt > 0 && dt < 0.1 ? (float)dt : 0.1f;
     reload_view v = {0};
     if (on) controllers_see(&v);
-    const bool held = v.head_known && (v.hand[LEFT].held || v.hand[RIGHT].held); // without them the game is asked nothing, nor held
+    const bool held = v.head_known && (v.hand[LEFT].held || v.hand[RIGHT].held);
     if (held && !o.tried) o.tried = true, o.holds = hold_pose();
     if (!o.holds) return;
     if (!player_ready || !held) o.may = false;
@@ -798,12 +747,11 @@ void own_hands_tick(double dt, bool player_ready) {
     }
     if (o.weight[LEFT] > 0 || o.weight[RIGHT] > 0) o.idle_since = 0;
     else if (!o.idle_since) o.idle_since = now;
-    if (!wanted && o.idle_since && now - o.idle_since > 500000000) { // the game's pose has had time to come back
+    if (!wanted && o.idle_since && now - o.idle_since > 500000000) {
         atomic_store(&o.open, false);
         return;
     }
     atomic_store(&o.open, !atomic_load(&o.faults));
-    // Who is played, and whether the skeleton is still the same one.
     const uintptr_t player = pointer(host->title_base + PLAYER);
     uintptr_t buffer = 0;
     const bool same = player && player == o.body && body.at && safe(body.at, &buffer, 8) && buffer == body.buffer;
@@ -818,17 +766,17 @@ void own_hands_tick(double dt, bool player_ready) {
     }
     measure(dt > 0 ? dt : 0);
     order *w = &o.is;
-    for (int side = 0; side < 2; side++) if (!v.hand[side].held) v.hand[side].at = (vec){0}; // its last order stays
+    for (int side = 0; side < 2; side++) if (!v.hand[side].held) v.hand[side].at = (vec){0};
     const order before = *w;
     if (!place_hands(w, &v)) {
         *w = before;
         w->points = 0;
         if (now - w->when > FRESH_NS) o.weight[LEFT] = o.weight[RIGHT] = 0;
-        return; // the last order holds for as long as it is fresh
+        return;
     }
     for (int side = 0; side < 2; side++) {
         const reload_hand *hand = &v.hand[side];
-        if (!hand->held || !sound(hand->at, hand->way)) { // on its way back to the game's pose, from where it was
+        if (!hand->held || !sound(hand->at, hand->way)) {
             memcpy(w->fist[side], before.fist[side], sizeof w->fist[side]);
             memcpy(w->barrel[side], before.barrel[side], sizeof w->barrel[side]);
             memcpy(w->thumb[side], before.thumb[side], sizeof w->thumb[side]);

@@ -1,53 +1,45 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What becomes of somebody whom a fist met. Taking health from a person only changes a
-// number: nobody in the game sees an attack in that. So the blow is dealt the way the game itself deals one, as harm done by the
-// player with bare hands, with a shove and a cry. Then it is watched: whether health went, whether the head moved, whether they
-// fight or run. What the game does not do by itself is asked of it, one thing after the other, and what does nothing is left out
-// from then on. The log says of each hit what came of it.
-//
-// All of it is on the game's script thread.
 #define _GNU_SOURCE
 #include "people.h"
 
 #include <stddef.h>
 #include <stdio.h>
 
-// Names, numbers and arguments.
-#define APPLY_DAMAGE_TO_PED 0x29C0E72B968EA831u // (person, how much, 0, by whom, no, with what)
-#define PLAY_PAIN 0xFC75A31343651E99u           // (person, 1, 0.0, no, no)
-#define APPLY_FORCE_TO_ENTITY 0xCCC0F63B0EA170A2u // (thing, 1, force, where 0 0 0, 0, no, yes, yes, no, yes): metres a second more
-#define TASK_COMBAT_PED 0xF8453B7B0E991B7Bu     // (person, whom, 0, 0, 0, 0)
-#define TASK_FLEE_PED 0x9202831602BAE8A5u       // (person, from whom, 0, 0)
-#define TRIGGER_FLINCH_AT_COORD 0x7021A23EF6E8E590u // (person, away from where, 0)
-#define SET_ENTITY_HEALTH 0x742054EA53D89812u   // (thing, health, by whom, not if nothing can harm it, 0)
-#define REQUEST_RAGDOLL 0x54B629567F80CD9Au     // (person, how) yes or no
+#define APPLY_DAMAGE_TO_PED 0x29C0E72B968EA831u
+#define PLAY_PAIN 0xFC75A31343651E99u
+#define APPLY_FORCE_TO_ENTITY 0xCCC0F63B0EA170A2u
+#define TASK_COMBAT_PED 0xF8453B7B0E991B7Bu
+#define TASK_FLEE_PED 0x9202831602BAE8A5u
+#define TRIGGER_FLINCH_AT_COORD 0x7021A23EF6E8E590u
+#define SET_ENTITY_HEALTH 0x742054EA53D89812u
+#define REQUEST_RAGDOLL 0x54B629567F80CD9Au
 #define GET_ENTITY_HEALTH 0x158C3F087DC97878u
-#define GET_ENTITY_MAX_HEALTH 0x92E8F3C3EA28A89Fu // (thing, 0)
-#define GET_ENTITY_MODEL 0x6DEF2C9A2589560Cu      // 64 bits
-#define GET_ENTITY_POPULATION_TYPE 0x492847A4521D779Du // 1 to 5: people of the street, not of a story or a mission
-#define HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY 0xEEBC537984918413u // (thing, by whom, yes, no)
+#define GET_ENTITY_MAX_HEALTH 0x92E8F3C3EA28A89Fu
+#define GET_ENTITY_MODEL 0x6DEF2C9A2589560Cu
+#define GET_ENTITY_POPULATION_TYPE 0x492847A4521D779Du
+#define HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY 0xEEBC537984918413u
 #define IS_PED_HUMAN 0x566D8862467FF9E2u
 #define IS_PED_RAGDOLL 0xA7E3A4AAB81B1688u
-#define IS_PED_IN_COMBAT 0x9959D871B7A60E03u // (person, with whom)
+#define IS_PED_IN_COMBAT 0x9959D871B7A60E03u
 #define IS_PED_FLEEING 0xC7E07B7D44331FF4u
 #define IS_PED_RESPONDING_TO_THREAT 0xBCC0D32988ADA440u
 #define BARE_HANDS 0x5595784Fu
 
 #define ROWS 3
-#define TOOK 0.05          // seconds after a hit until health must have gone
-#define SHOWS_BY 0.15      // and until the body must show it, else the next thing is tried
-#define SHOWS 0.08f        // it does when the head moved so far, metres, from where it was over the feet
-#define WATCHED 1.2        // so long the head is looked at
-#define LOOK_BACK 0.8      // what became of the health, for the log
-#define MIND 0.5           // until somebody must fight or run by themselves, else they are told to
-#define SLOW_MIND 1.5      // somebody who looks threatened gets longer, and so does the game's own punch, which has yet to land
+#define TOOK 0.05
+#define SHOWS_BY 0.15
+#define SHOWS 0.08f
+#define WATCHED 1.2
+#define LOOK_BACK 0.8
+#define MIND 0.5
+#define SLOW_MIND 1.5
 #define ASK_MIND 0.12
-#define OBEYS 0.7          // after being told
+#define OBEYS 0.7
 #define DOWN_LONGEST 6.0
-#define FORGOTTEN 3.0      // somebody who was told so long ago, and is hit again, may be told again
-#define STUMBLE_SPEED 2.0f // a lighter hit makes nobody stumble
-#define TRIES 5            // of something that shows in fewer than one of so many: it is not waited for any more
+#define FORGOTTEN 3.0
+#define STUMBLE_SPEED 2.0f
+#define TRIES 5
 
 enum { BLOW, FLINCH, STUMBLE, WAYS };
 enum { NOTHING, FIGHT, RUN };
@@ -56,14 +48,14 @@ static const char *const FIRST[FIRSTS] = {"the first blow dealt as the player's 
                                           "the first one told to run", "the first one that takes health by itself"};
 
 typedef struct {
-    bool on, took, shown, told, stopped; // stopped: nothing more is done to show it
+    bool on, took, shown, told, stopped;
     person who;
     blow b;
-    double first, when, since, looked; // the first of several hits; this one; the last way to show it; last looked at the mind
-    double asked;                      // when told to fight or run
+    double first, when, since, looked;
+    double asked;
     int health, left, most, way, wish;
     float rest[3], moved;
-    const char *end; // what they made of it
+    const char *end;
 } row;
 
 static struct {
@@ -74,7 +66,6 @@ static struct {
     uint64_t me[2];
 } s;
 
-// The children of the story, by their models. A fact about the game's data.
 static const uint64_t CHILDREN[] = {0x0c35475ba077197du, 0x180f4a1fcba671d1u, 0x1e0657d18fecfd68u, 0x372f027e73771625u, 0x4139e30af99494b2u, 0x5640fc525a6c67c8u,
                                     0x5c23677fdad9f94au, 0x6203a0911ec9ed9fu, 0x669280337599ef83u, 0x6f31987ffd4073cau, 0x7a7c358777e165acu, 0xab96ad1e06cf4c34u,
                                     0xabf0779886518a80u, 0xd10733beee09ddd1u, 0xea64bd339fbed457u, 0xff2c0baff73f3582u};
@@ -86,7 +77,7 @@ bool struck_child(const uint64_t id[2]) {
     return false;
 }
 
-static void first(int what) { // before a call that may end the game: should it end there, the log's last line names it
+static void first(int what) {
     if (!s.told[what]) say(PENGVIN_LOG_INFO, "fists: %s", FIRST[what]);
     s.told[what] = true;
 }
@@ -117,19 +108,18 @@ static void take_health(row *r) {
 }
 static void go_down(const row *r, int32_t least, int32_t most) {
     _Alignas(16) struct { uint32_t kind; int32_t least, most, mode; uint8_t between[0x40]; uint32_t bone; uint8_t more[0x1C]; uint64_t by[2]; } how = {
-        .kind = 0xE7A8CDF1u /* script */, .least = least, .most = most, .by = {s.me[0], s.me[1]}};
+        .kind = 0xE7A8CDF1u , .least = least, .most = most, .by = {s.me[0], s.me[1]}};
     _Static_assert(sizeof how == 0x80 && offsetof(__typeof__(how), bone) == 0x50 && offsetof(__typeof__(how), by) == 0x70, "as the game has it");
     const uint64_t down[] = {r->who.id[0], r->who.id[1], (uint64_t)(uintptr_t)&how};
     uint64_t none[1];
     ask(REQUEST_RAGDOLL, down, 3, none, 1);
 }
 
-// Whether something that should show a hit is worth waiting for.
 static bool useless(int way) { return s.tried[way] >= TRIES && s.seen[way] * TRIES < s.tried[way]; }
 
 static void show(row *r, int way) {
     uint64_t none[1];
-    r->way = way, r->since = s.time, s.tried[way] += r->who.head >= 0; // it counts where it could be seen
+    r->way = way, r->since = s.time, s.tried[way] += r->who.head >= 0;
     if (way == STUMBLE) go_down(r, 150, 450);
     if (way != FLINCH) return;
     float at[3];
@@ -147,7 +137,6 @@ static void next_way(row *r) {
     r->stopped = true;
 }
 
-// The fist's own force: a share of what this person can have at most.
 static void deal(row *r) {
     const blow *b = &r->b;
     if (r->health <= 0) return;
@@ -156,7 +145,7 @@ static void deal(row *r) {
     r->left = r->health > less ? r->health - less : 0;
     uint64_t none[1];
     const uint64_t *id = r->who.id;
-    if (s.ignored >= 3 && !s.dealt) { // the game takes no such blow
+    if (s.ignored >= 3 && !s.dealt) {
         take_health(r);
         r->took = true;
     } else {
@@ -176,7 +165,7 @@ static void deal(row *r) {
     }
     if ((b->head && b->speed >= HARD_SPEED) || r->left * 3 < r->most) {
         go_down(r, 900, 1800);
-        r->stopped = true; // that shows enough
+        r->stopped = true;
     } else if (useless(BLOW))
         next_way(r);
 }
@@ -221,7 +210,6 @@ void struck_by(const person *p, const blow *b) {
     if (b->own) deal(r);
 }
 
-// Whether the blow took health; the body shows it; and if not, what comes next.
 static void watch_body(row *r) {
     const double age = s.time - r->when;
     if (!r->took && age >= TOOK) {
@@ -244,7 +232,6 @@ static void watch_body(row *r) {
 }
 
 static void tell(row *r, int now) {
-    // Somebody badly hurt runs, and so do three in eight of the others, always the same.
     const bool timid = ((r->who.id[0] ^ r->who.id[1]) * 0x9E3779B97F4A7C15u) >> 61 >= 5, hurt = now * 5 < r->most * 2;
     r->wish = timid || hurt ? RUN : FIGHT, r->asked = s.time;
     first(r->wish == RUN ? TELL_RUN : TELL_FIGHT);
@@ -254,7 +241,6 @@ static void tell(row *r, int now) {
     else ask(TASK_COMBAT_PED, args, 8, none, 1);
 }
 
-// Whether they fight or run, and if they do neither, that they are told to. Sets r->end once it is known.
 static void watch_mind(row *r) {
     const double age = s.time - r->first;
     if (age < MIND || s.time - r->when < SHOWS_BY || s.time - r->looked < ASK_MIND) return;
@@ -269,7 +255,7 @@ static void watch_mind(row *r) {
         if (s.time - r->asked >= OBEYS) r->end = r->wish == RUN ? "they were told to run, and do not" : "they were told to fight back, and do not";
         return;
     }
-    if (is(IS_PED_RAGDOLL, r->who.id)) { // told once they are on their feet
+    if (is(IS_PED_RAGDOLL, r->who.id)) {
         if (age > DOWN_LONGEST) r->end = "they are still down";
         return;
     }
@@ -287,7 +273,7 @@ void struck_tick(float passed) {
     for (int i = 0; i < ROWS; i++) {
         row *r = &s.row[i];
         if (!r->on) continue;
-        if (!is(DOES_ENTITY_EXIST, r->who.id)) { // the game has taken them away: nothing more is asked about them
+        if (!is(DOES_ENTITY_EXIST, r->who.id)) {
             r->on = false;
             continue;
         }

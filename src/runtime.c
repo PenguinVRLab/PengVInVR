@@ -1,10 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Finds the OpenXR service that is running on this machine (WiVRn for a headset, the module's own Monado with the
-// PenguinLens driver for the glasses) and loads that service's own client library. An OpenXR loader and the system's
-// "active runtime" setting are not needed: SteamOS sets none, and the container PengVIn runs in there has no loader.
-//
-// Each library knows its service's socket under $XDG_RUNTIME_DIR; the two are listed together here.
 
 #define _GNU_SOURCE
 #include "runtime.h"
@@ -28,23 +23,19 @@
 
 typedef struct {
     const char *name;
-    uint32_t kind;       // the setting that asks for it
-    const char *socket;  // under $XDG_RUNTIME_DIR
-    const char *flatpak; // the app that holds the library, or NULL
-    const char *library; // in the module's folder, the app's lib folder or a system one
+    uint32_t kind;
+    const char *socket;
+    const char *flatpak;
+    const char *library;
 } service;
 
-// In the order they are tried. WiVRn is last: it answers its socket only once a headset is connected, and a game that
-// asks before that waits in it, so whatever else is running must have had its turn.
 static const service SERVICES[] = {
-    {"PenguinLens", RUNTIME_GLASSES, "pengvin-vr/comp_ipc", NULL, "glasses/lib/libopenxr_monado.so"}, // glasses/build.sh
+    {"PenguinLens", RUNTIME_GLASSES, "pengvin-vr/comp_ipc", NULL, "glasses/lib/libopenxr_monado.so"},
     {"Monado", RUNTIME_GLASSES, "monado_comp_ipc", NULL, "libopenxr_monado.so"},
     {"WiVRn", RUNTIME_WIVRN, "wivrn/comp_ipc", "io.github.wivrn.wivrn", "wivrn/libopenxr_wivrn.so"},
 };
 #define SERVICE_COUNT (sizeof SERVICES / sizeof *SERVICES)
 
-// Whether a service listens on the socket. A crashed one leaves the file. Asked with the wrong kind of socket, so that
-// the service never sees a connection: a live one is refused for its kind, a dead one for having nobody behind it.
 static bool alive(const char *path) {
     struct sockaddr_un address = {.sun_family = AF_UNIX};
     if (strlen(path) >= sizeof address.sun_path) return false;
@@ -58,7 +49,7 @@ static bool alive(const char *path) {
 
 static void *load(const service *s, const char *module_folder) {
     char path[4096];
-    if (strchr(s->library, '/') && !s->flatpak) { // the module's own
+    if (strchr(s->library, '/') && !s->flatpak) {
         snprintf(path, sizeof path, "%s/%s", module_folder, s->library);
         return dlopen(path, RTLD_NOW | RTLD_LOCAL);
     }
@@ -70,7 +61,6 @@ static void *load(const service *s, const char *module_folder) {
     if (s->flatpak) {
         char mine[2048];
         snprintf(mine, sizeof mine, "%s/.local/share/flatpak", home);
-        // The last: the machine's own, seen from a container.
         const char *installs[] = {mine, "/var/lib/flatpak", "/run/host/var/lib/flatpak"};
         for (size_t i = 0; i < sizeof installs / sizeof *installs; i++) {
             snprintf(path, sizeof path, "%s/app/%s/current/active/files/lib/%s", installs[i], s->flatpak, s->library);
@@ -87,7 +77,6 @@ static void *load(const service *s, const char *module_folder) {
     return NULL;
 }
 
-// What an OpenXR loader does to open a runtime.
 static PFN_xrGetInstanceProcAddr open_service(const service *s, const char *module_folder) {
     void *library = load(s, module_folder);
     PFN_xrNegotiateLoaderRuntimeInterface negotiate = NULL;
@@ -130,9 +119,8 @@ static bool usb_says(const char *root, const char *device, const char *what, con
     return same;
 }
 
-// The RayNeo Air 3s, the glasses PenguinLens drives.
 static bool glasses_plugged_in(void) {
-    const char *root = getenv("PENGUIN_RAYNEO_SYSFS"); // as the driver itself looks
+    const char *root = getenv("PENGUIN_RAYNEO_SYSFS");
     if (!root || !*root) root = "/sys/bus/usb/devices";
     DIR *devices = opendir(root);
     if (!devices) return false;
@@ -143,10 +131,9 @@ static bool glasses_plugged_in(void) {
     return found;
 }
 
-// What the setting means here and now.
 static uint32_t meant(uint32_t wanted) {
     const char *said = getenv("XR_RUNTIME_JSON");
-    if (said && *said) return RUNTIME_SYSTEM; // whoever names a runtime there means that one
+    if (said && *said) return RUNTIME_SYSTEM;
     return wanted == RUNTIME_ANY && glasses_plugged_in() ? RUNTIME_GLASSES : wanted;
 }
 
@@ -177,9 +164,7 @@ PFN_xrGetInstanceProcAddr runtime_next(unsigned *at, uint32_t wanted, const char
     return open_loader(module_folder);
 }
 
-// Runs a program of the desktop's. False: there is none of that name.
 static bool run(char *const command[]) {
-    // The game's own signal settings are not for it, nor its output for the game's.
     posix_spawnattr_t how;
     posix_spawn_file_actions_t files;
     sigset_t none, all;
@@ -202,15 +187,13 @@ static bool run(char *const command[]) {
     return true;
 }
 
-// The game is cut off from the network and may be in a container; a service the desktop's own systemd starts is in
-// neither. Its unit has one name, so a second one is refused while the first still runs.
 static bool start_unit(const char *what, const char *module_folder) {
     char script[4200], game[16], unit[48];
     snprintf(script, sizeof script, "%s/start-headset.sh", module_folder);
     snprintf(game, sizeof game, "%d", (int)getpid());
     snprintf(unit, sizeof unit, "--unit=pengvin-vr-%s", what);
     return run((char *const[]){"systemd-run", "--user", "--collect", "--quiet", "--no-block", unit,
-                               "/usr/bin/env", "bash", script, // systemd-run would look "bash" up in the container
+                               "/usr/bin/env", "bash", script,
                                (char *)what, game, NULL});
 }
 
@@ -229,7 +212,7 @@ const char *runtime_start(uint32_t wanted, const char *module_folder, bool *star
 }
 
 void runtime_sound(const char *through, const char *module_folder, bool on) {
-    for (size_t i = 0; i < SERVICE_COUNT; i++) // the glasses are a screen with speakers, which the system knows by itself
+    for (size_t i = 0; i < SERVICE_COUNT; i++)
         if (strcmp(SERVICES[i].name, through) == 0 && SERVICES[i].kind != RUNTIME_WIVRN) return;
     if (on) start_unit("sound", module_folder);
     else run((char *const[]){"systemctl", "--user", "--quiet", "--no-block", "stop", "pengvin-vr-sound", NULL});

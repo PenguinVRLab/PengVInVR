@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_joints.c — names, hierarchy, bones. */
 #pragma STDC FP_CONTRACT OFF
 #include <string.h>
 

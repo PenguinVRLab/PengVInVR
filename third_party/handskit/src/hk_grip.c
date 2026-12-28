@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_grip.c — the grip route. */
 #pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <string.h>
@@ -11,7 +10,6 @@
 #include "hk_mat.h"
 #include "hk_skin.h"
 
-/* glove-v1.1: {flex, swing} degrees. */
 #define HK_FIST(TS)                                                                                                  \
     { { { 0, 0 }, { 0, 0 },                                                                                          \
         { 19.0f, 20.75f * (TS) }, { 26.5f, 0 }, { 69.5f, 0 }, { 0, 0 },                                              \
@@ -49,8 +47,6 @@ static const float *rest_p(const hk_hand_asset *a, int j)
     return &a->rest[j][12];
 }
 
-/* The hand's back from the rest positions (across the knuckles x along the middle finger), signed per side, and the
- * thumbward direction (little -> index knuckle). */
 static void hand_back(const hk_hand_asset *a, float back[3], float thumbward[3], float across[3])
 {
     float along[3], c[3];
@@ -83,7 +79,6 @@ void hk_fk(const hk_hand_asset *a, const hk_angles *ang, float T[HK_JOINTS][16])
         } else {
             memcpy(base, T[p], sizeof(base));
         }
-        /* the bone direction */
         if (n == HK_WRIST || n == HK_PALM) {
             hk_v3_sub(rest_p(a, HK_MIDDLE_PROXIMAL), rest_p(a, n), d);
         } else if (ch >= 0) {
@@ -92,7 +87,6 @@ void hk_fk(const hk_hand_asset *a, const hk_angles *ang, float T[HK_JOINTS][16])
             hk_v3_sub(rest_p(a, n), rest_p(a, p), d);
         }
         hk_v3_norm(d, d);
-        /* the thumb's back leans toward the index, made perpendicular to the bone */
         memcpy(b, back, sizeof(b));
         if (n >= HK_THUMB_METACARPAL && n <= HK_THUMB_TIP) {
             int lean = 1;
@@ -113,7 +107,7 @@ void hk_fk(const hk_hand_asset *a, const hk_angles *ang, float T[HK_JOINTS][16])
         sw = ang->deg[n][1] * (HK_PI_F / 180.0f);
         hk_m4_rotation(back, sw, Rs);
         hk_m4_rotation(flex_axis, fl, Rf);
-        hk_m4_mul(Rs, Rf, R); /* swing after flex, about the hand's back */
+        hk_m4_mul(Rs, Rf, R);
         memcpy(P, rest_p(a, n), sizeof(P));
         hk_v3_scale(P, -1.0f, mP);
         hk_m4_translation(P, tr);
@@ -137,7 +131,6 @@ void hk_fk_joint_poses(const hk_hand_asset *a, const float T[HK_JOINTS][16], flo
     }
 }
 
-/* column-major 4x4 to the skin's row-major 3x4 */
 static void to_m34(const float m[16], float o[12])
 {
     int r, c;
@@ -175,10 +168,8 @@ void hk_grip_in_asset(const hk_hand_asset *a, const hk_angles *fist, float grip[
     int i, flip_x = 1;
     hk_fk(a, fist, T);
     hand_back(a, back, thumbward, across);
-    /* -Z from the little finger toward the index (the OpenXR grip's tube) */
     hk_v3_scale(across, -1.0f, z);
     hk_v3_norm(z, z);
-    /* +X: the back on the right hand, minus it on the left */
     if (a->side == HK_RIGHT || !flip_x) {
         memcpy(x, back, sizeof(x));
     } else {
@@ -199,7 +190,6 @@ void hk_grip_in_asset(const hk_hand_asset *a, const hk_angles *fist, float grip[
         sxr += u * r2, syr += v * r2, sr += r2;
         along_z += hk_v3_dot(p, z) / 4.0f;
     }
-    /* [sxx sxy sx; sxy syy sy; sx sy 4] [a b c]' = [sxr syr sr]'; centre = (a/2, b/2) */
     A[0][0] = sxx, A[0][1] = sxy, A[0][2] = sx;
     A[1][0] = sxy, A[1][1] = syy, A[1][2] = sy;
     A[2][0] = sx, A[2][1] = sy, A[2][2] = 4.0;
@@ -234,7 +224,6 @@ void hk_grip_place(const float world_from_grip[16], const float grip_in_asset[16
 
 void hk_mat_to_pose(const float m[16], hk_pose *out)
 {
-    /* rotation matrix R[r][c] = m[c * 4 + r] to a quaternion (the largest-diagonal method) */
     const float r00 = m[0], r11 = m[5], r22 = m[10];
     const float r01 = m[4], r02 = m[8], r10 = m[1], r12 = m[9], r20 = m[2], r21 = m[6];
     const float tr = r00 + r11 + r22;

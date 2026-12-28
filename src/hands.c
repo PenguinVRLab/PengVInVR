@@ -1,6 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The setting "Show hands", and the reload's state on its way to the headset's thread. Both sides only try the lock.
 
 #define _GNU_SOURCE
 #include "hands.h"
@@ -13,21 +12,21 @@
 #include <time.h>
 
 #define CLICK_STALE_NS 300000000
-#define ASK_NS 100000000 // between questions whether the game has the player
+#define ASK_NS 100000000
 
 static struct {
     pengvin_config_id_t show, training;
     char folder[4096];
-    bool taken;           // the game had the player when it was last asked,
-    bool first;           // and showed the character's own hands
+    bool taken;
+    bool first;
     int64_t asked;
-    atomic_uint wanted;   // hands_show
-    atomic_llong ticked;  // the game's last tick
-    atomic_uint drawn, in_view, in_picture; // hands_shown
-    atomic_uint click;     // 1 the wheel, 2 the D-pad
-    atomic_llong clicked;  // when that was said
-    atomic_bool teaches;  // training mode
-    pthread_mutex_t lock; // reload
+    atomic_uint wanted;
+    atomic_llong ticked;
+    atomic_uint drawn, in_view, in_picture;
+    atomic_uint click;
+    atomic_llong clicked;
+    atomic_bool teaches;
+    pthread_mutex_t lock;
     hands_reload_state reload;
 } s = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
@@ -60,7 +59,7 @@ void hands_reload(const reload *r, const reload_input *in, const reload_output *
         .on_slide = r->on_slide && !r->stale, .pulling = r->pulling, .back = r->back, .pulled_from = r->pulled_from, .body = r->body, .when = now, .went_in = went_in, .fell = fell,
         .guided = guided, .missed = missed, .slipped = slipped, .slid = slid, .full = full, .pouch = in->pouch,
         .lean = {leans ? r->over.x - in->view.head.x : 0, leans ? r->over.y - in->view.head.y : 0, leans ? r->over.z - in->view.head.z : 0}};
-    if (pthread_mutex_trylock(&s.lock) != 0) return; // the next tick says it again
+    if (pthread_mutex_trylock(&s.lock) != 0) return;
     s.reload = is;
     pthread_mutex_unlock(&s.lock);
 }
@@ -85,7 +84,6 @@ void hands_click(bool wheel, bool dpad) {
     atomic_store(&s.clicked, now_ns());
 }
 
-// Of the weapon wheel only a player in training is told. A stick that does not walk is explained to everybody.
 hands_click_state hands_see_click(void) {
     const unsigned is = now_ns() - atomic_load(&s.clicked) < CLICK_STALE_NS ? atomic_load(&s.click) : 0;
     return (hands_click_state){.wheel = (is & 1) && atomic_load(&s.teaches), .dpad = is & 2};
@@ -105,11 +103,10 @@ void hands_tick(bool player_ready) {
     const int64_t now = now_ns();
     uint32_t show = s.show ? host->config.get_choice(host->config.ctx, s.show) : SHOW_NOTHING;
     if (show >= SHOW_CHOICES || !player_ready) show = SHOW_NOTHING;
-    // Only this thread writes the reload's state. Without the reload by hand there is nothing of it to show.
     const bool reloads = s.reload.when && now - s.reload.when <= STALE_NS;
     const uint32_t things = reloads && hands_training() ? SHOW_RELOAD : SHOW_NOTHING;
     if (show == SHOW_RELOAD) show = things;
-    if (show) { // the controllers are read only while a feature that uses them is on
+    if (show) {
         reload_view v;
         controllers_see(&v);
         if (!v.hand[0].held && !v.hand[1].held) show = SHOW_NOTHING;
@@ -119,14 +116,13 @@ void hands_tick(bool player_ready) {
         s.first = game_in_first_person();
         s.asked = now;
     }
-    if (show == SHOW_ALL && s.first) show = things; // no second pair of hands, and no second gun
+    if (show == SHOW_ALL && s.first) show = things;
     atomic_store(&s.teaches, hands_training());
     atomic_store(&s.wanted, show && s.taken ? SHOW_NOTHING : show);
     atomic_store(&s.ticked, now);
 }
 
 void hands_start(void) {
-    // PengVIn's table may not be read from the headset's thread once the game quits.
     snprintf(s.folder, sizeof s.folder, "%.*s", (int)host->mod_dir.len, (const char *)host->mod_dir.data);
     const pengvin_config_api_t *c = &host->config;
     s.training = c->register_bool(c->ctx, text("training_mode"), text("Training mode"),

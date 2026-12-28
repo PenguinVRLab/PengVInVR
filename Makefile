@@ -7,8 +7,8 @@ INCLUDES := -Isrc -Ithird_party/pengvin -Ithird_party/camkit/include -I$(KIT)/in
 FLAGS := -std=c17 -Wall -Wextra -Wno-unknown-pragmas -Werror $(INCLUDES)
 OLD_LIBM := -include src/old_libm.h
 MODULE := build/pengvin-vr/libpengvin_vr.so
-CODE := src/module.c src/frame_tap.c src/screen.c src/runtime.c src/camera.c src/head.c src/view.c src/reload.c src/controllers.c src/weapon.c \
-    src/play.c src/pad.c src/aim.c src/aim_core.c src/body.c src/look.c src/arms.c src/own_hands.c src/limb.c src/fists.c src/struck.c src/guns.c src/hands.c src/scene.c src/paint.c src/draw.c $(CAMKIT)
+CODE := src/module.c src/screen.c src/runtime.c src/camera.c src/head.c src/view.c src/reload.c src/controllers.c src/weapon.c \
+    src/play.c src/pad.c src/aim.c src/aim_core.c src/body.c src/look.c src/own_hands.c src/limb.c src/fists.c src/struck.c src/hands.c src/scene.c src/paint.c src/draw.c $(CAMKIT)
 HANDSKIT := build/handskit/handskit.a
 SOURCES := $(CODE) $(wildcard src/*.h third_party/camkit/include/camkit/*.h) third_party/pengvin/pengvin_mod.h $(HANDSKIT)
 , := ,

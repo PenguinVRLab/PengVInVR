@@ -1,8 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The drawn hands: one swapchain with a layer for each eye, drawn on the screen's own device and queue and handed in as a
-// projection layer over the screen. The game's picture comes first: nothing here waits, and whatever fails ends the hands
-// for this session and nothing else.
 
 #define _GNU_SOURCE
 #include "draw.h"
@@ -23,21 +20,21 @@
 
 #include "shaders.h"
 
-#define SCALE 0.75f     // of the size the runtime recommends for an eye
-#define MOST 1600u      // pixels a side
-#define NEAR 0.03f      // metres
+#define SCALE 0.75f
+#define MOST 1600u
+#define NEAR 0.03f
 #define FAR 10.0f
-#define SLOTS 3         // frames the card may be behind
-#define STAND_IN_NS (250000000) // how old an image may be that stands in for a new one
-#define FAULTS 100      // frames in a row that may fail
-#define TRIES 5         // set-ups that may fail,
-#define FORGET_NS 10000000000 // and after this long without a failure they are forgotten
-#define KEEP_NS 30000000000   // so long after the hands were last wanted the card keeps their images
+#define SLOTS 3
+#define STAND_IN_NS (250000000)
+#define FAULTS 100
+#define TRIES 5
+#define FORGET_NS 10000000000
+#define KEEP_NS 30000000000
 #ifndef TRY_FRAMES
-#define TRY_FRAMES 90   // from one that failed to the next
+#define TRY_FRAMES 90
 #endif
-#define MARGIN 4        // pixels around what is drawn
-#define AWAY 0.5f       // metres from the eye to where its picture of the hands stands
+#define MARGIN 4
+#define AWAY 0.5f
 #define DEPTH VK_FORMAT_D16_UNORM
 
 #define DRAW_XR(X)                                                                                                      \
@@ -60,31 +57,31 @@ struct drawing {
 #define X(name) PFN_vk##name name;
     struct { DRAW_VK(X) } vk;
 #undef X
-    bool failed;     // what is here cannot be used any more
-    int tries, wait; // set-ups that failed, and frames until the next
-    int step;   // of the set-up, one a frame
-    int faults; // frames in a row that failed
-    int64_t tried_at; // the last failure
-    XrTime drawn_for, off_at; // the last image's moment; when the hands were first not wanted, or 0
+    bool failed;
+    int tries, wait;
+    int step;
+    int faults;
+    int64_t tried_at;
+    XrTime drawn_for, off_at;
 
     hk_hand_asset glove[2];
     bool has_glove[2];
     hands_reload_state reload;
     scene scene;
-    float (*seen)[3]; // its corners as an eye sees them, see bounds
+    float (*seen)[3];
 
     VkRenderPass pass;
     VkPipelineLayout layout;
-    VkPipeline pipeline[2]; // colour; and depth alone, for what is see-through
-    uint32_t width, height; // of an eye
+    VkPipeline pipeline[2];
+    uint32_t width, height;
     XrSwapchain swapchain;
     XrSwapchainImageVulkan2KHR images[16];
     uint32_t image_count;
-    VkImage smooth[2]; // four samples a pixel: colour, depth
+    VkImage smooth[2];
     VkDeviceMemory smooth_memory[2];
     VkImageView smooth_view[2], view[16][2];
     VkFramebuffer target[16][2];
-    VkBuffer shapes; // SLOTS times vertices, then indices
+    VkBuffer shapes;
     VkDeviceMemory shapes_memory;
     uint8_t *mapped;
     VkFence done[SLOTS];
@@ -93,7 +90,7 @@ struct drawing {
 
     bool acquired, has_layer;
     uint32_t index;
-    XrCompositionLayerQuad layer[2]; // for each eye
+    XrCompositionLayerQuad layer[2];
 };
 
 typedef struct { float eye_from_room[16], eye_alpha[4], glow_gain[4]; } pushed;
@@ -107,8 +104,6 @@ static const char *failed(const char *call, int result) {
     snprintf(line, sizeof line, "%.*s: result %d", (int)strcspn(call, "("), call, result);
     return line;
 }
-
-// ---- Set-up, one step a frame
 
 static const char *find_functions(drawing *d, const draw_ground *g) {
 #define X(name)                                                                                                         \
@@ -130,7 +125,6 @@ static const char *find_functions(drawing *d, const draw_ground *g) {
     return d->scene.vertices && d->scene.indices && d->seen ? NULL : "out of memory";
 }
 
-// Without its glove a hand is drawn plainly, so this cannot fail.
 static void load_glove(drawing *d, int side) {
     char path[4200], why[128] = "it cannot be read";
     snprintf(path, sizeof path, "%s/gloves/glove-v1.1_%s.glb", hands_folder(), side ? "right" : "left");
@@ -156,7 +150,6 @@ static const char *make_pipeline(drawing *d, const draw_ground *g) {
         {.format = DEPTH, .samples = four, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
          .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
          .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL},
-        // OpenXR takes a released colour image in this layout.
         {.format = g->format, .samples = VK_SAMPLE_COUNT_1_BIT, .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
          .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
          .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE, .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
@@ -165,7 +158,6 @@ static const char *make_pipeline(drawing *d, const draw_ground *g) {
                                 resolved = {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     const VkSubpassDescription sub = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS, .colorAttachmentCount = 1,
                                       .pColorAttachments = &colour, .pResolveAttachments = &resolved, .pDepthStencilAttachment = &depth};
-    // Both eyes and every frame draw in the same two images, one after the other.
     const VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                                         VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     const VkAccessFlags writes = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -201,7 +193,7 @@ static const char *make_pipeline(drawing *d, const draw_ground *g) {
     const VkPipelineViewportStateCreateInfo viewport = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
                                                         .viewportCount = 1, .scissorCount = 1};
     const VkPipelineRasterizationStateCreateInfo raster = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                                                           .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1}; // the glove is open at the wrist
+                                                           .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
     const VkPipelineMultisampleStateCreateInfo samples = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
                                                           .rasterizationSamples = four};
     const VkPipelineDepthStencilStateCreateInfo nearest = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
@@ -319,8 +311,6 @@ static const char *set_up(drawing *d, const draw_ground *g) {
 }
 #define STEPS 6
 
-// ---- A frame
-
 static int64_t now_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -333,7 +323,6 @@ static float pressed(drawing *d, const draw_ground *g, XrAction action, int hand
     return XR_SUCCEEDED(d->xr.GetActionStateFloat(g->session, &which, &state)) && state.isActive ? state.currentState : otherwise;
 }
 
-// Both hands as the frame's own moment will have them; a hand counts by the rule controllers.c has.
 static void see_hands(drawing *d, const draw_ground *g, XrTime at, scene_moment *m) {
     const XrSpaceLocationFlags all = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT |
                                      XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
@@ -349,16 +338,15 @@ static void see_hands(drawing *d, const draw_ground *g, XrTime at, scene_moment 
             m->hand[i] = (hk_pose){{p->orientation.x, p->orientation.y, p->orientation.z, p->orientation.w}, {p->position.x, p->position.y, p->position.z}};
         if (!m->seen[i]) continue;
         m->trigger[i] = pressed(d, g, g->hands->trigger, i, 0);
-        m->squeeze[i] = pressed(d, g, g->hands->squeeze, i, m->trigger[i]); // a controller without a grip closes by its trigger
+        m->squeeze[i] = pressed(d, g, g->hands->squeeze, i, m->trigger[i]);
     }
 }
 
 typedef struct { int32_t x0, y0, x1, y1; } area;
 
-// The pixels an eye needs, with a margin: the box around every triangle that is in view, cut at the near plane. Empty: none is.
 static area bounds(const drawing *d, const float m[16]) {
     const scene *s = &d->scene;
-    float (*const seen)[3] = d->seen; // x and y, divided by w for what is in front, and w
+    float (*const seen)[3] = d->seen;
     for (uint32_t i = 0; i < s->vertex_count; i++) {
         const float *p = s->vertices[i].p, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15], by = w > NEAR ? 1 / w : 1;
         for (int k = 0; k < 2; k++) seen[i][k] = (m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]) * by;
@@ -377,7 +365,7 @@ static area bounds(const drawing *d, const float m[16]) {
                     for (int k = 0; k < 2; k++) low[k] = fminf(low[k], a[k]), high[k] = fmaxf(high[k], a[k]);
                 if (front == (b[2] > NEAR)) continue;
                 const float *in = front ? a : b, *out = front ? b : a, t = (NEAR - out[2]) / (in[2] - out[2]);
-                for (int k = 0; k < 2; k++) { // where this edge goes through the near plane
+                for (int k = 0; k < 2; k++) {
                     const float at = (out[k] + t * (in[k] * in[2] - out[k])) / NEAR;
                     low[k] = fminf(low[k], at), high[k] = fmaxf(high[k], at);
                 }
@@ -392,7 +380,6 @@ static area bounds(const drawing *d, const float m[16]) {
                   (int32_t)fminf((most[0] + 1) / 2 * w + 1 + MARGIN, w), (int32_t)fminf((most[1] + 1) / 2 * h + 1 + MARGIN, h)};
 }
 
-// The commands for one eye. What is handed in is `a`; a little more around it is cleared, as its edge is sampled.
 static void draw_eye(drawing *d, VkCommandBuffer cmd, int eye, area a, const float m[16], const XrVector3f *from) {
     const int32_t w = (int32_t)d->width, h = (int32_t)d->height;
     const area c = {a.x0 > 1 ? a.x0 - 2 : 0, a.y0 > 1 ? a.y0 - 2 : 0, a.x1 < w - 1 ? a.x1 + 2 : w, a.y1 < h - 1 ? a.y1 + 2 : h};
@@ -411,7 +398,7 @@ static void draw_eye(drawing *d, VkCommandBuffer cmd, int eye, area a, const flo
         pushed push = {.eye_alpha = {from->x, from->y, from->z, p->alpha}, .glow_gain = {p->glow, p->gain}};
         memcpy(push.eye_from_room, m, sizeof push.eye_from_room);
         d->vk.CmdPushConstants(cmd, d->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
-        const VkViewport nearest = {0, 0, (float)w, (float)h, 0, p->front ? 0.1f : 1}; // nearer than all that is not
+        const VkViewport nearest = {0, 0, (float)w, (float)h, 0, p->front ? 0.1f : 1};
         d->vk.CmdSetViewport(cmd, 0, 1, &nearest);
         if (p->hides) {
             d->vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d->pipeline[1]);
@@ -419,7 +406,7 @@ static void draw_eye(drawing *d, VkCommandBuffer cmd, int eye, area a, const flo
             d->vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d->pipeline[0]);
             continue;
         }
-        if (p->alpha < 1) { // its nearest surface first, so that it is seen through once, not once for each wall
+        if (p->alpha < 1) {
             d->vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d->pipeline[1]);
             d->vk.CmdDrawIndexed(cmd, p->indices, 1, p->first_index, (int32_t)p->first_vertex, 0);
             d->vk.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d->pipeline[0]);
@@ -429,7 +416,6 @@ static void draw_eye(drawing *d, VkCommandBuffer cmd, int eye, area a, const flo
     d->vk.CmdEndRenderPass(cmd);
 }
 
-// Draws and hands in one image. d->has_layer tells whether there is one to show.
 static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_show show) {
     const bool had = d->has_layer;
     d->has_layer = false;
@@ -470,9 +456,8 @@ static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_sho
     const bool any[2] = {a[0].x1 > a[0].x0 && a[0].y1 > a[0].y0, a[1].x1 > a[1].x0 && a[1].y1 > a[1].y0};
     if (!any[0] && !any[1]) return NULL;
     for (int eye = 0; eye < 2; eye++)
-        if (!any[eye]) a[eye] = (area){0, 0, 8, 8}; // an empty corner
+        if (!any[eye]) a[eye] = (area){0, 0, 8, 8};
 
-    // The card or the runtime is behind: the last image once more, or none.
     const bool stands_in = had && at - d->drawn_for < STAND_IN_NS;
     const VkResult done = d->vk.GetFenceStatus(g->device, d->done[d->slot]);
     if (done == VK_NOT_READY) return d->has_layer = stands_in, NULL;
@@ -481,10 +466,10 @@ static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_sho
     d->acquired = true;
     const XrSwapchainImageWaitInfo now = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = 0};
     const XrResult ready = d->xr.WaitSwapchainImage(d->swapchain, &now);
-    if (ready == XR_TIMEOUT_EXPIRED) return d->has_layer = stands_in, NULL; // waited for again in the next frame
+    if (ready == XR_TIMEOUT_EXPIRED) return d->has_layer = stands_in, NULL;
     if (ready != XR_SUCCESS || d->index >= d->image_count) return d->failed = true, failed("xrWaitSwapchainImage(", ready);
 
-    d->failed = true; // from here on a failure leaves the image half used
+    d->failed = true;
     memcpy(d->mapped + d->slot * SLOT_BYTES, d->scene.vertices, d->scene.vertex_count * sizeof(hk_vertex));
     memcpy(d->mapped + d->slot * SLOT_BYTES + SCENE_VERTICES * sizeof(hk_vertex), d->scene.indices, d->scene.index_count * sizeof(uint32_t));
     const VkCommandBuffer cmd = d->cmd[d->slot];
@@ -496,7 +481,7 @@ static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_sho
     VK(ResetFences(g->device, 1, &d->done[d->slot]));
     const VkSubmitInfo submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
     const VkResult sent = d->vk.QueueSubmit(g->queue, 1, &submit, d->done[d->slot]);
-    if (sent != VK_SUCCESS) { // nothing will signal this fence any more, and the next set-up waits for all there are
+    if (sent != VK_SUCCESS) {
         d->vk.DestroyFence(g->device, d->done[d->slot], NULL), d->done[d->slot] = VK_NULL_HANDLE;
         return failed("vkQueueSubmit(", sent);
     }
@@ -506,7 +491,6 @@ static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_sho
     d->drawn_for = at;
     if (d->tries && m.now - d->tried_at > FORGET_NS) d->tries = 0;
 
-    // Each eye's part stands at arm's length before the eye it was drawn for, just as large as it looks from there.
     for (int eye = 0; eye < 2; eye++) {
         const XrFovf *f = &view[eye].fov;
         const XrPosef *p = &view[eye].pose;
@@ -523,7 +507,7 @@ static const char *render(drawing *d, const draw_ground *g, XrTime at, hands_sho
             .size = {(right - left) * AWAY, (up - down) * AWAY}};
     }
     d->has_layer = true;
-    if (d->scene.carries) { // for the log: a player who says that nothing was in the hand is right, or looked past it
+    if (d->scene.carries) {
         bool in_view = false;
         for (int eye = 0; eye < 2; eye++) {
             float p[3], w;
@@ -544,7 +528,6 @@ static void give_up(drawing *d, const char *why) {
     else if (d->tries == TRIES) say(PENGVIN_LOG_WARN, "hands: not shown any more until the next session: %s", why);
 }
 
-// Gives everything back, once the card is done with it. Until then false.
 static bool put_away(drawing **at_d, const draw_ground *g) {
     drawing *d = *at_d;
     for (int i = 0; i < SLOTS; i++)
@@ -556,7 +539,6 @@ static bool put_away(drawing **at_d, const draw_ground *g) {
     return true;
 }
 
-// Another try. False: not yet, or not any more.
 static bool start_again(drawing **at_d, const draw_ground *g) {
     const int tries = (*at_d)->tries;
     const int64_t tried_at = (*at_d)->tried_at;
@@ -568,7 +550,7 @@ static bool start_again(drawing **at_d, const draw_ground *g) {
 
 const XrCompositionLayerQuad *draw_frame(drawing **at_d, const draw_ground *g, XrTime at) {
     drawing *d = *at_d;
-    const hands_show show = hands_wanted(); // once: it may change in the middle of a frame
+    const hands_show show = hands_wanted();
     if (!show || !g->hands->attached || g->hands->over) {
         if (!d) return NULL;
         d->has_layer = false;
@@ -605,7 +587,7 @@ bool draw_refused(drawing *d, XrResult why) {
 void draw_drop(drawing **at_d, const draw_ground *g) {
     drawing *d = *at_d;
     if (!d) return;
-    if (d->vk.CmdDrawIndexed) { // the last to be looked up: all are there
+    if (d->vk.CmdDrawIndexed) {
         for (int i = 0; i < SLOTS; i++) d->vk.DestroyFence(g->device, d->done[i], NULL);
         if (d->cmd[0]) d->vk.FreeCommandBuffers(g->device, g->pool, SLOTS, d->cmd);
         d->vk.DestroyBuffer(g->device, d->shapes, NULL);
@@ -624,7 +606,6 @@ void draw_drop(drawing **at_d, const draw_ground *g) {
         d->vk.DestroyPipelineLayout(g->device, d->layout, NULL);
         d->vk.DestroyRenderPass(g->device, d->pass, NULL);
     }
-    // The swapchain goes with the session, or by put_away.
     for (int i = 0; i < 2; i++) hk_gltf_free(&d->glove[i]);
     free(d->scene.vertices);
     free(d->scene.indices);

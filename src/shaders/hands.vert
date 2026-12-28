@@ -5,7 +5,7 @@ layout(push_constant) uniform P { mat4 eye_from_room; vec4 eye_alpha; vec4 glow_
 layout(location = 0) in vec3 at;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 colour;
-invariant gl_Position; // what is see-through is drawn twice, and the second time must meet the first
+invariant gl_Position;
 layout(location = 0) out vec3 room;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec3 out_colour;

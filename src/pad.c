@@ -1,12 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// "Play with VR controllers": puts what the controllers press (play.c) into the pad the game reads. PengVIn lets a mod
-// change a pad only while one is in a seat, so a pad is made with uinput while the controllers are awake. It stays quiet:
-// it takes the seat, and brings the game's rumble to the hands. What is pressed goes in through on_gamepad, and through
-// the made pad itself only while PengVIn does not ask, or its own phone reads the pads before any mod does.
-// Off by default, and then no pad is made and none is changed.
-//
-// on_gamepad runs on PengVIn's input thread, about every 8 ms; the made pad has a thread of its own.
 
 #define _GNU_SOURCE
 #include "aim.h"
@@ -28,31 +21,31 @@
 #include <unistd.h>
 
 #define MS 1000000ll
-#define GONE_NS (3000 * MS)   // both controllers gone for this long: so is the pad
-#define SILENT_NS (150 * MS)  // PengVIn asks no mod about the pads: a hotkey is being chosen, another mod has the input...
+#define GONE_NS (3000 * MS)
+#define SILENT_NS (150 * MS)
 #define RETRY_NS (2000 * MS)
-#define WAKE 0.35f            // PengVIn seats a pad once an axis has moved by 0.3 from where it rested
-#define WAKE_HARD 0.7f        // for somebody between us and PengVIn who takes a little from it: Steam makes a pad of its own from ours
+#define WAKE 0.35f
+#define WAKE_HARD 0.7f
 #define WAKE_NS (60 * MS)
 #define WAKE_EVERY_NS (500 * MS)
-#define WAKES 10              // so many: harder while no pad has a seat, no more while another has one. Twice as many: the player is told
+#define WAKES 10
 #define EFFECTS 16
 
 static struct {
     pengvin_config_id_t setting, ring;
     pthread_t thread;
     bool started, said;
-    bool unseen; // the player was told that nobody takes the made pad
-    unsigned wait; // ticks until the thread is tried again
+    bool unseen;
+    unsigned wait;
     atomic_bool stop;
-    _Atomic int64_t called, seated, met; // on_gamepad: last time, last time with a pad in a seat, last time our pad was in it
-    _Atomic int64_t wakes_until;         // a push of the right stick up to `push` is ours, and not for the game
+    _Atomic int64_t called, seated, met;
+    _Atomic int64_t wakes_until;
     _Atomic float push;
-    atomic_bool on, left_handed;         // the settings. PengVIn holds them while it writes to the disk: on_gamepad does not wait for that
-    pthread_mutex_t lock;                // controls, carries
+    atomic_bool on, left_handed;
+    pthread_mutex_t lock;
     play controls;
-    bool carries; // the made pad has what is pressed, and on_gamepad adds nothing
-    bool phone;   // because PengVIn's phone is out
+    bool carries;
+    bool phone;
 } s = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 static int64_t now_ns(void) {
@@ -61,11 +54,11 @@ static int64_t now_ns(void) {
     return t.tv_sec * 1000000000ll + t.tv_nsec;
 }
 
-static bool look_at_settings(void) { // the game's thread and the made pad's: either may be held up
+static bool look_at_settings(void) {
     const bool on = host->config.get_bool(host->config.ctx, s.setting);
     atomic_store(&s.left_handed, weapon_left_handed());
     play_with_ring(s.ring && host->config.get_bool(host->config.ctx, s.ring));
-    if (atomic_exchange(&s.on, on) && !on) { // on again, everything has to be pressed anew
+    if (atomic_exchange(&s.on, on) && !on) {
         pthread_mutex_lock(&s.lock);
         s.controls = (play){0};
         pthread_mutex_unlock(&s.lock);
@@ -73,17 +66,14 @@ static bool look_at_settings(void) { // the game's thread and the made pad's: ei
     return on;
 }
 
-static void pressed_now(pengvin_pad_t *pad) { // the lock is held
+static void pressed_now(pengvin_pad_t *pad) {
     play_view view;
     const bool known = controllers_held(&view);
     play_update(&s.controls, known ? &view : NULL, atomic_load(&s.left_handed), now_ns(), pad);
 }
 
-// ---- PengVIn's input thread
-
 static float further(float a, float b) { return fabsf(b) > fabsf(a) ? b : a; }
 
-// Our push, or what is left of it in a pad made from ours.
 static bool is_wake(const pengvin_pad_t *p) {
     const float push = atomic_load(&s.push);
     return !p->buttons && p->left_trigger < 0.01f && p->right_trigger < 0.01f && fabsf(p->left_x) < 0.01f && fabsf(p->left_y) < 0.01f &&
@@ -91,7 +81,7 @@ static bool is_wake(const pengvin_pad_t *p) {
 }
 
 static uint32_t with_controllers(uint32_t slot, bool connected, pengvin_pad_t *pad) {
-    static bool given; // one seat gets it: the game puts all of them together
+    static bool given;
     if (slot == 0) given = false;
     if (atomic_load(&s.stop) || !atomic_load(&s.on)) return 0;
     const int64_t now = now_ns(), before = atomic_exchange(&s.called, now);
@@ -106,7 +96,7 @@ static uint32_t with_controllers(uint32_t slot, bool connected, pengvin_pad_t *p
     given = true;
     pthread_mutex_lock(&s.lock);
     pengvin_pad_t mine = {0};
-    if (s.carries && !s.phone) { // PengVIn asks again, and at once: a poll without it would be a let go
+    if (s.carries && !s.phone) {
         play_switch(&s.controls, false, now);
         play_elsewhere(s.carries = false);
     }
@@ -122,7 +112,6 @@ static uint32_t with_controllers(uint32_t slot, bool connected, pengvin_pad_t *p
     return 0;
 }
 
-// On any gamepad, with VR controllers on or off. Once they are all down the game sees none of them until all are up.
 static void recentre_combo(uint32_t slot, pengvin_pad_t *pad) {
     static bool held[4];
     if (slot >= 4) return;
@@ -138,22 +127,20 @@ uint32_t pad_asked(uintptr_t user, uint32_t slot, bool connected, pengvin_pad_t 
     (void)user;
     const uint32_t answer = with_controllers(slot, connected, pad);
     if (connected && pad && !atomic_load(&s.stop)) recentre_combo(slot, pad);
-    if (connected && pad) aim_pad(slot, pad); // last: while the hand aims, the right stick is its
+    if (connected && pad) aim_pad(slot, pad);
     return answer;
 }
 
-// ---- The made pad, on its own thread
-
 typedef struct {
-    int fd; // -1: there is none
+    int fd;
     int32_t sent[KEY_MAX + 1], axes[ABS_CNT];
-    struct { bool there, plays; float strong, weak; int64_t length, ends; } effects[EFFECTS]; // ends 0: when it is stopped
+    struct { bool there, plays; float strong, weak; int64_t length, ends; } effects[EFFECTS];
     int64_t woken;
     unsigned wakes;
-    bool deaf; // it does not say what the game wants to be felt
+    bool deaf;
 } made;
 
-static const struct { uint32_t button; uint16_t key; } KEYS[] = { // X and Y are named after where they are, not what they say
+static const struct { uint32_t button; uint16_t key; } KEYS[] = {
     {PENGVIN_PAD_A, BTN_SOUTH}, {PENGVIN_PAD_B, BTN_EAST}, {PENGVIN_PAD_X, BTN_NORTH}, {PENGVIN_PAD_Y, BTN_WEST},
     {PENGVIN_PAD_LEFT_SHOULDER, BTN_TL}, {PENGVIN_PAD_RIGHT_SHOULDER, BTN_TR}, {PENGVIN_PAD_VIEW, BTN_SELECT}, {PENGVIN_PAD_MENU, BTN_START},
     {PENGVIN_PAD_LEFT_THUMB, BTN_THUMBL}, {PENGVIN_PAD_RIGHT_THUMB, BTN_THUMBR}, {PENGVIN_PAD_DPAD_UP, BTN_DPAD_UP},
@@ -163,13 +150,12 @@ static void unmake(made *m) {
     controllers_rumble(0, 0);
     if (m->fd < 0) return;
     ioctl(m->fd, UI_DEV_DESTROY);
-    close(m->fd); // the pad goes with it, whatever the call above said, and with the process, however that ends
+    close(m->fd);
     *m = (made){.fd = -1};
 }
 
-// NULL, or what went wrong.
 static const char *make(made *m) {
-    *m = (made){.fd = open("/dev/uinput", O_RDWR | O_NONBLOCK | O_CLOEXEC)}; // no program we start may keep it
+    *m = (made){.fd = open("/dev/uinput", O_RDWR | O_NONBLOCK | O_CLOEXEC)};
     if (m->fd < 0) return "/dev/uinput cannot be opened";
     bool ok = ioctl(m->fd, UI_SET_EVBIT, EV_KEY) >= 0 && ioctl(m->fd, UI_SET_EVBIT, EV_ABS) >= 0 && ioctl(m->fd, UI_SET_EVBIT, EV_FF) >= 0 &&
               ioctl(m->fd, UI_SET_FFBIT, FF_RUMBLE) >= 0;
@@ -181,7 +167,7 @@ static const char *make(made *m) {
     }
     struct uinput_setup setup = {.id = {.bustype = BUS_VIRTUAL, .vendor = 0x5056, .product = 0x5652, .version = 1}, .ff_effects_max = EFFECTS};
     snprintf(setup.name, sizeof setup.name, "PengVInVR controllers");
-    char phys[40]; // whose it is
+    char phys[40];
     snprintf(phys, sizeof phys, "pengvin-vr/%d", (int)getpid());
     ok = ok && ioctl(m->fd, UI_SET_PHYS, phys) >= 0;
     if (ok && ioctl(m->fd, UI_DEV_SETUP, &setup) >= 0 && ioctl(m->fd, UI_DEV_CREATE) >= 0) return NULL;
@@ -189,7 +175,6 @@ static const char *make(made *m) {
     return "the system made no pad";
 }
 
-// Only what changed. False: the pad is of no use any more.
 static bool send(made *m, const pengvin_pad_t *p) {
     struct input_event all[sizeof KEYS / sizeof *KEYS + 7] = {0};
     size_t n = 0;
@@ -213,7 +198,6 @@ static bool send(made *m, const pengvin_pad_t *p) {
     return write(m->fd, all, n * sizeof *all) == (ssize_t)(n * sizeof *all);
 }
 
-// The game's rumble. Whoever uploads one is held by the system until it is answered, for 30 seconds at the most.
 static void answer(made *m, int64_t now) {
     struct input_event e;
     errno = EAGAIN;
@@ -224,7 +208,7 @@ static void answer(made *m, int64_t now) {
             const struct ff_effect *f = &up.effect;
             const bool fits = f->type == FF_RUMBLE && f->id >= 0 && f->id < EFFECTS;
             if (fits) {
-                m->effects[f->id].there = true; // one that plays goes on with its new strength
+                m->effects[f->id].there = true;
                 m->effects[f->id].strong = (float)f->u.rumble.strong_magnitude / 65535;
                 m->effects[f->id].weak = (float)f->u.rumble.weak_magnitude / 65535;
                 m->effects[f->id].length = f->replay.length * MS;
@@ -254,23 +238,21 @@ static void answer(made *m, int64_t now) {
         strong = fmaxf(strong, m->effects[i].strong);
         weak = fmaxf(weak, m->effects[i].weak);
     }
-    controllers_rumble(strong, weak); // the strong motor is the left one
+    controllers_rumble(strong, weak);
 }
 
-// PengVIn's own phone reads the pads before a mod changes them.
 static bool phone_holds(void) {
     pengvin_phone_state_t state = {.size = sizeof state};
     if (host->size < offsetof(pengvin_host_api_t, phone) + sizeof host->phone || !host->phone.state) return false;
     return host->phone.state(host->phone.ctx, &state) && ((state.flags & PENGVIN_PHONE_STATE_FREE) || state.open);
 }
 
-// What the made pad says now: nothing, a push to be noticed, or everything.
 static bool tell(made *m, int64_t now) {
     const bool focused = host->input.window_focused();
     const bool phone = focused && phone_holds();
     pengvin_pad_t out = {0};
     pthread_mutex_lock(&s.lock);
-    const bool carries = (focused && (now - atomic_load(&s.called) > SILENT_NS || phone)); // it may have been called since
+    const bool carries = (focused && (now - atomic_load(&s.called) > SILENT_NS || phone));
     s.phone = phone;
     if (carries != s.carries) play_switch(&s.controls, carries, now);
     play_elsewhere(carries);
@@ -283,7 +265,6 @@ static bool tell(made *m, int64_t now) {
     if (any && ours) m->wakes = 0;
     if (!carries && focused && (!any || (!ours && m->wakes < WAKES))) {
         if (now - m->woken > WAKE_EVERY_NS) m->woken = now, m->wakes++;
-        // It is also known as ours for a while after: PengVIn may read the pad later, and one made from ours later still.
         if (now - m->woken < WAKE_NS) {
             out.right_x = m->wakes > WAKES ? WAKE_HARD : WAKE;
             atomic_store(&s.push, out.right_x);
@@ -315,7 +296,7 @@ static void *work(void *unused) {
         const bool want = (awake && (now - awake < GONE_NS));
         if (want && m.fd < 0 && now >= retry) {
             const char *why = make(&m);
-            if (atomic_load(&s.stop)) break; // left behind in a call: PengVIn's functions are not ours any more
+            if (atomic_load(&s.stop)) break;
             atomic_store(&s.met, 0);
             met = false;
             if (!why) say(PENGVIN_LOG_INFO, "pad: made one for the VR controllers");
@@ -344,7 +325,7 @@ static void *work(void *unused) {
             if (!met && atomic_load(&s.met)) say(PENGVIN_LOG_INFO, "pad: PengVIn has given it a seat");
             met = atomic_load(&s.met) != 0;
         }
-        struct pollfd wait = {.fd = m.fd, .events = POLLIN}; // a call for rumble wakes it at once
+        struct pollfd wait = {.fd = m.fd, .events = POLLIN};
         poll(&wait, 1, m.fd >= 0 ? 4 : on ? 20 : 100);
     }
     unmake(&m);
@@ -352,10 +333,8 @@ static void *work(void *unused) {
     return NULL;
 }
 
-// ---- The game's thread
-
 void pad_tick(void) {
-    if (!s.setting || !look_at_settings() || s.started || (s.wait > 0 && s.wait--)) return; // looked at here too: that thread may hang in a call
+    if (!s.setting || !look_at_settings() || s.started || (s.wait > 0 && s.wait--)) return;
     const int failed = pthread_create(&s.thread, NULL, work, NULL);
     s.started = !failed;
     s.wait = 300;
@@ -378,7 +357,7 @@ void pad_start(void) {
 }
 
 void pad_stop(const struct timespec *until) {
-    atomic_store(&s.stop, true); // on_gamepad adds nothing from here on
+    atomic_store(&s.stop, true);
     if (!until || !s.started) return;
     if (pthread_clockjoin_np(s.thread, NULL, CLOCK_MONOTONIC, until) != 0) say(PENGVIN_LOG_WARN, "pad: its thread does not end; it is left");
 }

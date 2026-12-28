@@ -163,7 +163,7 @@ On the Steam Machine a lower **Output resolution** should run faster: a headset 
 
 ## When something is wrong
 
-Ctrl+F8 saves pictures of a frame and Ctrl+F10 steps through camera tests: both are for finding faults. Press Ctrl+F10 until the view is as it was.
+Ctrl+F10 steps through camera tests, for finding faults. Press Ctrl+F10 until the view is as it was.
 
 The mod's log is `.pengvin/logs/pengvin-vr.log` in the mods folder. What WiVRn said is in `journalctl --user -u 'pengvin-vr-*'`. Read a log before you share it: it may
 hold the name of your headset and folders on your computer.
@@ -179,12 +179,13 @@ the network.
 Copyright 2026, Patrick Carey. PengVInVR is free software under the GNU General Public License, version 3 or later: see `LICENSE`. There is no warranty.
 
 - **PengVIn** (GPL-3.0-or-later): its mod interface `pengvin_mod.h` is used as it is, under its own MIT licence. Aiming uses the places and steps of
-  its mouse code (`crates/rico/src/turn.rs`), and giving a gun those of its rush-hour route.
+  its mouse code (`crates/rico/src/turn.rs`).
 - **KLVS** and **Z-ROX** found the places in the game and the skeleton's layout behind "Your character's hands" for their mod Modmee, as told in PengVIn's **Villain Wear**
   (GPL-3.0-or-later). Which models are children, and where the game's camera is, come from Villain Wear too.
 - **rage.tools**' vi-natives, **VISE** and **Kerosene** (both MIT) say what the functions behind punches and guns take.
 - PengVInVR had already reached significant engineering milestones (Vulkan frame capture, OpenXR presentation, head-tracked world projection and motion-controller input) before we learned of another project with the same name. To clarify: this is an independently engineered codebase, affiliated with no project other than PenguinVR, and no code or file of theirs is in here.
-- **Monado** (Boost) and **PenguinLens** (Boost) drive the glasses, **WiVRn** the headset.
+- **Monado** (Boost) and **PenguinLens** (Boost) drive the glasses, **WiVRn** the headset. The licences of everything else that is built into the glasses' programs
+  are in the download, in `glasses/licences`.
 - **HandsKit** and **camkit** (MIT) draw the hands and do the camera's sums; the gloves are MIT (`gloves/LICENSE`); **cgltf** by Johannes Kuhlmann (MIT) reads them.
 
 None of them made this mod or answers for it. It is not made, approved or supported by PengVIn, or by the makers or publisher of the game.

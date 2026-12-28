@@ -9,25 +9,25 @@
 #include <string.h>
 
 #define PLAYER_PED_ID 0x6471F11FF69D8A77u
-#define GET_ENTITY_HEADING 0x91D0AAF83DCF226Au // (thing) radians: 0 is +y, and it grows to the left
-#define SET_ENTITY_HEADING 0xBA3B9AE430D463F9u // (thing, radians)
+#define GET_ENTITY_HEADING 0x91D0AAF83DCF226Au
+#define SET_ENTITY_HEADING 0xBA3B9AE430D463F9u
 #define IS_PED_STILL 0x1070FE7F53D6DAC1u
-static const uint64_t TAKEN[] = {0xA7E3A4AAB81B1688u, 0xB74019DCAC1734B0u, 0x0A8CF4A1EE838F2Eu, 0x4972AD4AA69BCBDBu,  // ragdoll, climbing, vaulting, on a ladder
-                                 0x0E3B205C046D5EFDu, 0xFF5F4068312543A6u, 0xED6A4B3D621CD89Cu, 0xE152AEA6B1DF64D3u}; // falling, jumping, swimming, in a fist fight
-#define ASK_EVERY 0.1   // seconds
+static const uint64_t TAKEN[] = {0xA7E3A4AAB81B1688u, 0xB74019DCAC1734B0u, 0x0A8CF4A1EE838F2Eu, 0x4972AD4AA69BCBDBu,
+                                 0x0E3B205C046D5EFDu, 0xFF5F4068312543A6u, 0xED6A4B3D621CD89Cu, 0xE152AEA6B1DF64D3u};
+#define ASK_EVERY 0.1
 #define DEGREES 57.29578f
-#define LEAST 0.3f      // degrees that are not worth a call
+#define LEAST 0.3f
 #define TOLD_EVERY 5.0
-#define REFUSED 30      // times in a row that the body was not where it had been put
-#define AGAIN 10.0      // seconds until it is tried again: the character may just have been hurt, or died
-#define TRIES 6         // of these, until it is left to the game for good
+#define REFUSED 30
+#define AGAIN 10.0
+#define TRIES 6
 
 static struct {
     double wait, told;
     bool free, refused, seen;
-    float put;       // where it was put last; NAN: it was not
+    float put;
     int astray;
-    double alone[2]; // seconds for which the game, which would not have it turned, has it: walking, standing
+    double alone[2];
     int times[2];
     unsigned puts, count, walked, aimed;
     float off, off_walking, off_aiming;
@@ -56,7 +56,7 @@ static void look_whether_free(const uint64_t ped[2]) {
 }
 
 void body_tick(double dt) {
-    if (!aim_turns_body()) { // then the game is asked nothing
+    if (!aim_turns_body()) {
         b.free = false, b.put = NAN, b.astray = 0, b.wait = 0;
         return;
     }
@@ -80,7 +80,7 @@ void body_tick(double dt) {
     float is;
     if (!ask(GET_ENTITY_HEADING, ped, 2, r, 1)) return;
     memcpy(&is, r, 4);
-    if (!isfinite(is) || fabsf(is) > 6.4f) { // no angle in radians: this is not the function it is taken for
+    if (!isfinite(is) || fabsf(is) > 6.4f) {
         b.refused = true;
         say(PENGVIN_LOG_WARN, "body: the game says the character faces %g, which is not understood: the body is not turned", (double)is);
         return;
@@ -92,7 +92,6 @@ void body_tick(double dt) {
     if (aims) b.off_aiming += fabsf(off), b.aimed++;
     else if (stands) b.off += fabsf(off), b.count++;
     else b.off_walking += fabsf(off), b.walked++;
-    // Where it was put it should be, but for what the game's own steps did to it since.
     b.astray = isfinite(b.put) && fabsf(aim_wrap(b.put - is)) * DEGREES > 10 ? b.astray + 1 : 0;
     if (b.astray >= REFUSED) {
         const bool for_good = ++b.times[stands] >= TRIES;
@@ -102,7 +101,6 @@ void body_tick(double dt) {
             stands ? "stands" : "walks", for_good ? "from here on" : "for 10 s");
         return;
     }
-    // One rule, standing, walking and aiming.
     if (fabsf(off) >= LEAST && b.alone[stands] <= 0) {
         const float in_turn = to < 0 ? to + 6.28318531f : to;
         uint64_t args[3] = {ped[0], ped[1], 0}, none[2];

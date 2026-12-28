@@ -1,9 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Head look and the field of view lever: when they apply, how they come
-// and go, the head's pose on its way to the game's camera threads, and what those write down for the screen on its way back.
-//
-// Both are off at first. Off, nothing here changes a camera or a screen.
 
 #define _GNU_SOURCE
 #include "aim.h"
@@ -20,12 +16,10 @@
 #include <string.h>
 #include <time.h>
 
-// Both are for the one build of the game camera.c checks for.
-#define PAUSED 0x7446278u      // a byte: 0 in play, 1 the pause menu or the phone, 2 between them or loading
-#define PICTURE_SIZE 0xA9438CCu // two 32-bit numbers
+#define PAUSED 0x7446278u
+#define PICTURE_SIZE 0xA9438CCu
 
 #define PLAYER_PED_ID 0x6471F11FF69D8A77u
-// What the game is asked at every tick. Each answers yes or no.
 enum { FIRST_PERSON, GAMEPLAY_CAMERA, AIMING, CUTSCENE, LOADING, FADED, SWITCHING, PHONE, GATES, AIM_CAMERA = GATES, EYE_AIM_CAMERA, TARGETING, PED_AIMING, FOCUSING, ASKED };
 enum { NOBODY, PLAYER, PED };
 static const struct {
@@ -41,7 +35,6 @@ static const struct {
     [FADED] = {0x20D007B80AB8D37Fu, "faded out", NOBODY},
     [SWITCHING] = {0xAD6886E212DF34E0u, "switching", NOBODY},
     [PHONE] = {0x7030AF245D52AA90u, "phone", PED},
-    // Only for the log, until a run in the game has shown which of these tell aiming, and locking on to somebody.
     [AIM_CAMERA] = {0x46F61F889670BA90u, "aim camera", NOBODY},
     [EYE_AIM_CAMERA] = {0xB4913DED09CECB3Au, "first person aim camera", NOBODY},
     [TARGETING] = {0xF06CA07CB9FA3991u, "targeting", PLAYER},
@@ -49,126 +42,117 @@ static const struct {
     [FOCUSING] = {0xF8F71B7DE5AE4019u, "focusing", PLAYER},
 };
 
-#define UNKNOWN -1000 // frames
-#define POSE_NS (500000000) // an older pose is not the head's any more; a hitch is shorter
-#define SILENCE_NS 250000000  // the game's ticks or its camera have stopped for this long: a menu
-#define LEAN 0.3f             // metres
-#define WIDEST_TAN 1.7320508f // of half of 120 degrees, from top to bottom
-#define WIDEST_SCREEN 4.0f    // the same of 152 degrees, across
-#define LEAST_ACROSS 0.36397f // the same of 40: a small screen far away is not a telescope
+#define UNKNOWN -1000
+#define POSE_NS (500000000)
+#define SILENCE_NS 250000000
+#define LEAN 0.3f
+#define WIDEST_TAN 1.7320508f
+#define WIDEST_SCREEN 4.0f
+#define LEAST_ACROSS 0.36397f
 
 enum { GAME, SCREEN, DEGREES, LEVERS };
-// CUT: the game has changed to a view that is not the player's at once, and the head lets go of it at once.
 enum { LOOK = 1, STICK = 2, LEANS = 4, LEVER = 8, OPEN = 16, AIMS = 32, CUT = 64, AROUND = 128 };
-#define WIDEST_OWN 1.4281480f // the tangent of half of 110 degrees, as far as the lever goes by number
-#define ZOOMED 0.6f           // of the game's own view: a narrower one is a scope's, and is for a screen
-#define ZOOMED_BLIND 0.2679492f // the same when the game's own is not known: half of 30 degrees
+#define WIDEST_OWN 1.4281480f
+#define ZOOMED 0.6f
+#define ZOOMED_BLIND 0.2679492f
 
 typedef struct {
     int64_t at;
-    float turn[4], offset[3]; // against the anchor; offset: metres to the right, forward and up
+    float turn[4], offset[3];
     head_anchor anchor;
     head_place head;
-    uint32_t placed; // offset is known
+    uint32_t placed;
 } pose;
 
-// One frame of the game: where its picture belongs in the room.
 typedef struct {
     unsigned number, placing;
-    head_place eye;    // seen from here, straight ahead
-    float grown, lens; // how far the screen is from its own width to the drawn one; the tangent of half the angle drawn
-    uint32_t placed;   // 0: the screen is where it is without head look
-    uint32_t around;   // the picture belongs all around the viewer
-    float drawn;       // the tangent of half the angle drawn, without the screen's easing
-    float mark[2];     // where the crosshair belongs in its picture (aim.h)
+    head_place eye;
+    float grown, lens;
+    uint32_t placed;
+    uint32_t around;
+    float drawn;
+    float mark[2];
     uint32_t marked;
-    uint32_t hands;    // which hands of the character are the player's in it, and where those were
+    uint32_t hands;
     float hand[2][HAND_NUMBERS];
 } record;
 
-// What one thread writes for another that never waits: a reader tries a few times and then keeps what it had.
 #define WORDS 40
 typedef struct {
-    atomic_uint version; // odd while it is being written
+    atomic_uint version;
     _Atomic uint32_t words[WORDS];
 } board;
 _Static_assert(sizeof(pose) <= WORDS * 4 && sizeof(record) <= WORDS * 4, "a board is too small");
 
-#define RING 64 // frames of the game; a picture is some ten old at most
+#define RING 64
 
-// Everything that eases: the camera's turn and the screen's, and the numbers.
 enum { CAMERA, ROOM, TURNS };
-enum { LEANING = 0, AT = 3, PART = 6, GROWN, LENS, NUMBERS }; // LENS: its logarithm, so that no sum of it is below nothing
+enum { LEANING = 0, AT = 3, PART = 6, GROWN, LENS, NUMBERS };
 typedef struct {
     float turn[TURNS][4], number[NUMBERS];
 } stand;
-enum { HOME, WITH_HEAD, STANDS }; // the screen: as without head look, before the eyes, or where the player last looked
+enum { HOME, WITH_HEAD, STANDS };
 
-// The pictures while the camera probe is at work.
 #define SEEN 64
 #define ACROSS 16
 #define DOWN 9
-#define SOONEST 1 // a picture asked for so many frames before the step, or
-#define LATEST 10 // after it, may be the first that shows it
-#define STRONG 4  // of 255, on average
-#define AGREE 3   // steps
+#define SOONEST 1
+#define LATEST 10
+#define STRONG 4
+#define AGREE 3
 
 static struct {
     pengvin_config_id_t look, stick, lean, lever, degrees, age, around;
-    pengvin_config_id_t fitting; // read by the headset's thread too, and only once `fit_there` says so
+    pengvin_config_id_t fitting;
     atomic_bool fit_there;
 
-    // From the script thread to the others.
     atomic_uint state;
     _Atomic int64_t ticked_at;
-    _Atomic float ratio, resting; // the lever's, and the tangent of half the game's resting field of view, 0 unknown
-    _Atomic float tan_drawn;      // of half the angle drawn last
-    atomic_int set_age, measured_age; // of a picture, in frames of the game; measured: UNKNOWN until the probe has told
+    _Atomic float ratio, resting;
+    _Atomic float tan_drawn;
+    atomic_int set_age, measured_age;
     atomic_bool probing;
 
-    // From the headset's thread.
-    _Atomic float headset; // half its width, as a tangent; 0 unknown
-    _Atomic float fit;     // glasses: of half the angle the picture is shown at, top to bottom; 0 for a headset
+    _Atomic float headset;
+    _Atomic float fit;
     board pose;
-    _Atomic uint64_t picture; // width << 32 | height
+    _Atomic uint64_t picture;
     _Atomic int64_t pictured_at;
 
-    // From the camera threads.
     board ring[RING];
-    // Frames: the last one written down, the last one before the camera stood still, the first with the probe's last step.
     atomic_uint newest, stood, step;
-    _Atomic int64_t drawn_at, stepped_at, period; // period: between two frames, over the last few
+    _Atomic int64_t drawn_at, stepped_at, period;
 
-    struct { // the camera threads' own, one at a time
+    struct {
         pose newest, before;
         glide level, ratio;
         int64_t at;
         unsigned number, placing;
         int mode;
-        bool leans, placed, away; // away: the screen is not where it is without head look
+        bool leans, placed, away;
         bool around;
         head_place still;
-        stand now, rest; // rest: what was left of the way when it began
-        float done, left, drawn; // drawn: LENS of the last frame
-        unsigned hands;          // as in the record
+        stand now, rest;
+        float done, left, drawn;
+        unsigned hands;
         float hand[2][HAND_NUMBERS];
     } camera;
-    record shown; // the headset's thread's own
-    struct { // the script thread's own
+    record shown;
+    struct {
         unsigned yes, known, said_yes, said_known;
-        int paused, said_paused; // -1: cannot be read
+        int paused, said_paused;
         bool ready, said_ready, warned;
-        float steady, rest; // degrees
+        float steady, rest;
         double held, since_word, since_all;
-        double aim_left; // seconds that the last yes to aiming still holds
-        unsigned step; // the probe's last one that was looked at
+        double aim_left;
+        unsigned step;
         int age, agreed;
     } script;
 
-    pthread_mutex_t lock; // between PengVIn's grab threads and the script thread
+    pthread_mutex_t lock;
     struct {
         unsigned asked;
-        float apart; // from the picture before, of 255
+        float apart;
         int64_t at;
     } seen[SEEN];
     unsigned seen_count;
@@ -213,15 +197,11 @@ static int64_t passed(int64_t *at, int64_t now) {
     return since > 0 ? since : 0;
 }
 
-// The moment for head look, as far as the game goes. The headset's part is whether there is a pose.
 static bool turning(unsigned state, int64_t now) {
     return (state & (LOOK | OPEN | AIMS)) == (LOOK | OPEN) && now - atomic_load(&g.ticked_at) < SILENCE_NS;
 }
 
-// The game's thread: 1 while the game says the character aims, 0 while it says not, below 0 while it does not say.
 int head_ped_aims(void) { return !(g.script.known >> PED_AIMING & 1) ? -1 : (int)(g.script.yes >> PED_AIMING & 1); }
-
-// ---- The headset's thread
 
 bool head_wanted(void) { return atomic_load(&g.state) & LOOK; }
 bool head_around_wanted(void) { return atomic_load(&g.state) & AROUND; }
@@ -230,9 +210,8 @@ void head_headset(float across) { atomic_store(&g.headset, across > 0 && across 
 
 void head_fit(float tangent) { atomic_store(&g.fit, tangent > 0 && tangent < 100 ? tangent : 0); }
 
-// A menu that stops the game, or one over it, is not to be worn: the moment is asked again, not only the picture's.
 float head_around(void) {
-    if (atomic_load(&g.fit) > 0) return 0; // on glasses it is the fitted screen that goes with the head
+    if (atomic_load(&g.fit) > 0) return 0;
     const int64_t now = now_ns();
     const bool here = (atomic_load(&g.state) & (LOOK | AROUND | OPEN | CUT)) == (LOOK | AROUND | OPEN) &&
                       now - atomic_load(&g.ticked_at) < SILENCE_NS && now - atomic_load(&g.drawn_at) < SILENCE_NS;
@@ -244,7 +223,7 @@ bool head_pose(const head_anchor *anchor, const head_place *head, bool at_known)
     pose p = {.at = now_ns(), .anchor = *anchor, .head = *head};
     ck_quat_relative(from->turn, head->turn, p.turn);
     const float length = sqrtf(p.turn[0] * p.turn[0] + p.turn[1] * p.turn[1] + p.turn[2] * p.turn[2] + p.turn[3] * p.turn[3]);
-    if (!(length > 0.9f && length < 1.1f)) return false; // nor when it is not a number
+    if (!(length > 0.9f && length < 1.1f)) return false;
     for (int i = 0; i < 4; i++) p.turn[i] /= length, p.head.turn[i] /= length;
     if (at_known) {
         const float back[4] = {-from->turn[0], -from->turn[1], -from->turn[2], from->turn[3]};
@@ -272,9 +251,6 @@ static int picture_age(void) {
     return measured != UNKNOWN ? measured : atomic_load(&g.set_age);
 }
 
-// The newest frame, for a picture asked for now. Where the game's camera stops, as a menu may have it, the frames that were
-// under way still come, one after the other, and then the last one stays: so this goes on for as many frames as would have
-// come by now, up to that one. Once the camera moves again, no picture is older than that one.
 unsigned head_frame(void) {
     const unsigned newest = atomic_load(&g.newest);
     const int64_t period = atomic_load(&g.period), late = now_ns() - atomic_load(&g.drawn_at) - period / 2;
@@ -284,8 +260,6 @@ unsigned head_frame(void) {
     return (int)(least - newest) > 0 ? least : newest;
 }
 
-// Where a level screen before these eyes is seen from: turned and tilted as they are, not rolled. Near straight up or down
-// the roll stays bit by bit, because there nothing tells it from a turn.
 static head_place upright(const head_place *head) {
     const ck_euler e = ck_quat_to_euler_yxz(head->turn[0], head->turn[1], head->turn[2], head->turn[3]);
     const float kept = fmaxf(0, fabsf(e.pitch) / (CK_PI_F / 6) - 2), half = e.roll * (kept - 1) / 2;
@@ -294,7 +268,6 @@ static head_place upright(const head_place *head) {
     return p;
 }
 
-// The newest frame that is not after n.
 static bool find(unsigned n, record *r) {
     const unsigned newest = atomic_load(&g.newest);
     if ((int)(n - newest) > 0) n = newest;
@@ -324,26 +297,20 @@ bool head_mark(unsigned asked, float mark[2]) {
 bool head_screen(unsigned asked, const head_anchor *anchor, const head_place *head, float away, float shape, head_place *eye,
                  float *wide) {
     record r;
-    // Without one, such as when pictures no longer come, it stays where it is.
     if (find(asked - (unsigned)picture_age(), &r)) g.shown = r;
     r = g.shown;
     if (!r.placed || ((int)(r.placing - anchor->began) < 0)) return false;
-    // Placed anew while no frame comes, in a menu or with head look switched off there: none will say where, so it is where it was placed.
     if ((int)(r.placing - anchor->number) < 0 && now_ns() - atomic_load(&g.drawn_at) > SILENCE_NS) return false;
     *eye = (int)(r.placing - anchor->moved) < 0 ? upright(head) : r.eye;
-    // One that was drawn to be all around is, when it is on the screen after all, as wide as the screen always is.
     if (!r.around) *wide += (2 * away * fminf(shape * r.lens, WIDEST_SCREEN) - *wide) * r.grown;
     return true;
 }
-
-// ---- The camera threads
 
 static void put_place(stand *s, const head_place *p) {
     memcpy(s->turn[ROOM], p->turn, sizeof p->turn);
     memcpy(s->number + AT, p->at, sizeof p->at);
 }
 
-// What there is between here and there; and there, but for so much of that.
 static void between(const stand *here, const stand *there, stand *rest) {
     for (int t = 0; t < TURNS; t++) {
         float *q = rest->turn[t];
@@ -362,15 +329,11 @@ static void short_of(const stand *there, const stand *rest, float left, stand *h
     for (int i = 0; i < NUMBERS; i++) here->number[i] = there->number[i] + rest->number[i] * left;
 }
 
-// One ease moves the camera and the screen. Whenever where they go changes, it begins anew from where they are; what is left
-// of the way shrinks while the goal itself, the head, goes on moving. So nothing jumps, however often that happens.
 void head_now(head_view *v) {
     __typeof__(g.camera) *c = &g.camera;
     const int64_t now = now_ns(), period = atomic_load(&g.period);
     int64_t since = passed(&c->at, now);
     const bool stopped = since > SILENCE_NS;
-    // After a pause the first frame is where the last one was: nobody can tell which of the two a picture asked for in the
-    // pause shows.
     if (stopped) since = 0;
     const unsigned state = atomic_load(&g.state);
     pose newest;
@@ -379,12 +342,12 @@ void head_now(head_view *v) {
     const bool fresh = p->at && (now - p->at < POSE_NS);
     const bool leans = state & LEANS && p->placed, cut = state & CUT;
 
-    if ((int)(c->placing - p->anchor.began) < 0) { // another session
+    if ((int)(c->placing - p->anchor.began) < 0) {
         put_place(&c->now, &p->anchor.place);
         c->now.number[GROWN] = 0;
         c->mode = HOME;
         c->away = false;
-    } else if (stopped && c->placing != p->anchor.number) { // head_screen had it there meanwhile
+    } else if (stopped && c->placing != p->anchor.number) {
         put_place(&c->now, &p->anchor.place);
         c->now.number[GROWN] = 0;
     } else if ((int)(c->placing - p->anchor.moved) < 0) {
@@ -401,8 +364,8 @@ void head_now(head_view *v) {
         memcpy(to.turn[CAMERA], p->turn, sizeof p->turn);
         if (leans) memcpy(to.number + LEANING, p->offset, sizeof p->offset);
         to.number[PART] = 1;
-        to.number[GROWN] = atomic_load(&g.fit) > 0 ? 0 : 1; // glasses show no more than the screen has
-        to.number[LENS] = c->drawn; // of the frame before; head_drew puts this one's in
+        to.number[GROWN] = atomic_load(&g.fit) > 0 ? 0 : 1;
+        to.number[LENS] = c->drawn;
         if (c->now.number[GROWN] <= 0) c->now.number[LENS] = c->drawn;
     }
     put_place(&to, mode == WITH_HEAD ? &p->head : mode == STANDS ? &c->still : &p->anchor.place);
@@ -412,7 +375,7 @@ void head_now(head_view *v) {
         c->done = 0;
     }
     c->mode = mode, c->placing = p->anchor.number, c->leans = leans, c->placed = p->placed;
-    if (cut && mode != WITH_HEAD) { // the camera is at once the game's; the screen goes on
+    if (cut && mode != WITH_HEAD) {
         memcpy(c->rest.turn[CAMERA], to.turn[CAMERA], sizeof to.turn[CAMERA]);
         memset(c->rest.number + LEANING, 0, 3 * sizeof *c->rest.number);
         c->rest.number[PART] = 0;
@@ -420,7 +383,6 @@ void head_now(head_view *v) {
     c->left = 1 - view_ease(&c->done, since);
     short_of(&to, &c->rest, c->left, &c->now);
     c->away = mode != HOME || (c->away && c->done < 1);
-    // All around while aiming too, when the head has no say in the camera: the picture stays where the player looked.
     c->around = (state & (LOOK | AROUND | OPEN | CUT)) == (LOOK | AROUND | OPEN) && mode != HOME && now - atomic_load(&g.ticked_at) < SILENCE_NS ;
     if (stopped) atomic_store(&g.stood, c->number);
     else if (since > 0) atomic_store(&g.period, period ? period + (since - period) / 8 : since);
@@ -440,7 +402,6 @@ void head_fitted(head_view *v, float fov) {
     if (!(fit > 0) || !(v->part > 0)) return;
     const float further = tanf((v->ratio != 1 ? view_widen(fov, v->ratio) : fov) * CK_PI_F / 360) / fit, degree = CK_PI_F / 180;
     if (!(further > 0 && further < 100)) return;
-    // Its roll is left whole. Short of straight up and of all the way round: beyond, a small move of the head would turn the view over.
     const ck_euler e = ck_quat_to_euler_yxz(v->turn[0], v->turn[1], v->turn[2], v->turn[3]);
     const float yaw = fmaxf(-175 * degree, fminf(175 * degree, e.yaw * further)) / 2;
     const float pitch = fmaxf(-80 * degree, fminf(80 * degree, e.pitch * further)) / 2;
@@ -501,8 +462,6 @@ void head_stepped(void) {
     atomic_store(&g.step, g.camera.number);
 }
 
-// ---- How old the pictures are
-
 void head_probe(bool on) { atomic_store(&g.probing, on); }
 
 void head_saw(unsigned asked, const uint8_t *rgba, uint32_t width, uint32_t height) {
@@ -522,8 +481,6 @@ void head_saw(unsigned asked, const uint8_t *rgba, uint32_t width, uint32_t heig
     pthread_mutex_unlock(&g.lock);
 }
 
-// A step changes the camera at a known frame, so the picture that jumps shows that frame. It counts only when it jumped far
-// more than the pictures before it and around it do, and when no frame is missing before it.
 void head_measure(void) {
     const unsigned step = atomic_load(&g.step);
     const int64_t at = atomic_load(&g.stepped_at), now = now_ns();
@@ -533,7 +490,7 @@ void head_measure(void) {
     int age = 0, ms = 0, calm = 0;
     bool whole = false;
     pthread_mutex_lock(&g.lock);
-    const unsigned first = g.seen_count > SEEN ? g.seen_count - SEEN + 1 : 1; // the very first is compared with nothing
+    const unsigned first = g.seen_count > SEEN ? g.seen_count - SEEN + 1 : 1;
     for (unsigned i = first; i < g.seen_count; i++) {
         const int since = (int)(g.seen[i % SEEN].asked - step);
         const float apart = g.seen[i % SEEN].apart;
@@ -560,10 +517,8 @@ void head_measure(void) {
     say(PENGVIN_LOG_INFO, "head look: from now on a picture is taken to be %d frames old", age);
 }
 
-// ---- The script thread
-
 static bool ask(uint64_t function, int about, const uint64_t ped[2], bool *yes) {
-    const uint64_t player[2] = {0, 0}; // the first player
+    const uint64_t player[2] = {0, 0};
     uint64_t answer = 0;
     if (!host->natives.invoke(function, about == PED ? ped : player, about == NOBODY ? 0 : about == PLAYER ? 1 : 2, &answer, 1))
         return false;
@@ -571,7 +526,6 @@ static bool ask(uint64_t function, int about, const uint64_t ped[2], bool *yes) 
     return true;
 }
 
-// Fills in what the game says; false when any gate cannot be read.
 static bool ask_all(bool ready) {
     g.script.yes = g.script.known = 0;
     g.script.paused = -1;
@@ -591,10 +545,8 @@ static bool ask_all(bool ready) {
     return (g.script.known & gates) == gates && g.script.paused >= 0;
 }
 
-// The game's own answer to "is the player aiming" goes back and forth while aim is held, so two more are
-// taken with it, and what any of them said last holds for a moment. The view must never follow one that flickers.
 #define AIM_SIGNS (1u << AIMING | 1u << AIM_CAMERA | 1u << PED_AIMING)
-#define AIM_HELD (0.15) // seconds, and so much later the head comes back when the player lets go
+#define AIM_HELD (0.15)
 static bool aiming_now(double dt) {
     if (g.script.yes & AIM_SIGNS) g.script.aim_left = AIM_HELD;
     else g.script.aim_left = fmax(g.script.aim_left - dt, 0);
@@ -604,20 +556,16 @@ static bool aiming_now(double dt) {
 static bool open_now(bool all_known) {
     const unsigned yes = g.script.yes;
     const unsigned shut = 1u << CUTSCENE | 1u << LOADING | 1u << FADED | 1u << SWITCHING | 1u << PHONE;
-    // While aiming the game may draw with a camera of its own for it.
     return g.script.ready && all_known && g.script.paused == 0 && yes >> FIRST_PERSON & 1 && !(yes & shut) &&
            yes & (1u << GAMEPLAY_CAMERA | AIM_SIGNS);
 }
 
-// The game shows something else than the player's own view, and says so. No answer is not that: one may be missing for a tick.
 static bool cut_now(void) {
     const unsigned yes = g.script.yes, no = g.script.known & ~yes;
     return yes & (1u << CUTSCENE | 1u << LOADING | 1u << FADED | 1u << SWITCHING) || no >> FIRST_PERSON & 1 ||
            (no >> GAMEPLAY_CAMERA & 1 && no >> AIMING & 1 && !(yes & AIM_SIGNS));
 }
 
-// The field of view the game comes back to: one that stands still while the player does not aim. A wider one is believed
-// soon, a narrower only after a minute: it could be a zoom, and when that ends the lever would widen far too much.
 static void learn(double dt, float fov, bool calm) {
     if (!calm || !(fov > 1 && fov < 150) || fabsf(fov - g.script.steady) > 0.01f) {
         g.script.steady = fov;
@@ -631,7 +579,6 @@ static void learn(double dt, float fov, bool calm) {
     say(PENGVIN_LOG_INFO, "head look: the game's resting field of view is %.2f", (double)fov);
 }
 
-// Width over height of the picture: the one in the headset, or the size the game itself draws for.
 static float shape_now(bool worn) {
     const uint64_t picture = atomic_load(&g.picture);
     uint32_t size[2] = {(uint32_t)(picture >> 32), (uint32_t)picture};
@@ -643,11 +590,11 @@ static float shape_now(bool worn) {
 static float ratio_now(uint32_t lever, float shape, bool worn, bool around) {
     const float resting = atomic_load(&g.resting), headset = atomic_load(&g.headset);
     if ((lever == GAME && !(around && headset > 0)) || lever >= LEVERS || resting <= 0 || shape <= 0) return 1;
-    float across; // the tangent of half the angle wanted
-    if (lever == GAME) { // all around: as wide as the headset sees, within what the lever does by number
+    float across;
+    if (lever == GAME) {
         across = fminf(fmaxf(headset, LEAST_ACROSS), WIDEST_OWN);
     } else if (lever == SCREEN) {
-        if (!worn) return 1; // nobody sees that screen
+        if (!worn) return 1;
         float wide, away;
         screen_size(&wide, &away);
         across = fmaxf(wide / (2 * away), LEAST_ACROSS);
@@ -655,7 +602,6 @@ static float ratio_now(uint32_t lever, float shape, bool worn, bool around) {
         const float degrees = (float)host->config.get_float(host->config.ctx, g.degrees);
         across = tanf((degrees >= 40 && degrees <= 110 ? degrees : 90) * CK_PI_F / 360);
     }
-    // No wider than the screen can show it.
     return fminf(fminf(across, WIDEST_SCREEN) / shape, WIDEST_TAN) / resting;
 }
 
@@ -690,7 +636,7 @@ static void tell(double dt, bool open, float shape) {
 
 bool head_tick(double dt, bool player_ready, float game_fov) {
     const pengvin_config_api_t *c = &host->config;
-    dt = dt > 0 ? fmin(dt, 0.1) : 0; // a long pause is not a view that stood still, nor is a time that is no number
+    dt = dt > 0 ? fmin(dt, 0.1) : 0;
     const uint32_t lever = c->get_choice(c->ctx, g.lever);
     unsigned state = c->get_bool(c->ctx, g.look) ? LOOK : 0;
     if (lever != GAME && lever < LEVERS) state |= LEVER;
@@ -700,7 +646,7 @@ bool head_tick(double dt, bool player_ready, float game_fov) {
     if (c->get_bool(c->ctx, g.stick)) state |= STICK;
     if (c->get_bool(c->ctx, g.lean)) state |= LEANS;
     if (!on) {
-        atomic_store(&g.state, state); // the head still leaves the camera the way it came
+        atomic_store(&g.state, state);
         return false;
     }
     const bool all_known = ask_all(player_ready), open = open_now(all_known), aiming = aiming_now(dt);
@@ -710,14 +656,14 @@ bool head_tick(double dt, bool player_ready, float game_fov) {
     }
     if (open) state |= OPEN;
     if (cut_now()) state |= CUT;
-    if (aiming && !aim_hand(player_ready)) state |= AIMS; // with the gun hand aiming, the head goes on turning
+    if (aiming && !aim_hand(player_ready)) state |= AIMS;
     learn(dt, game_fov, open && !aiming);
     const int64_t now = now_ns();
     const bool worn = now - atomic_load(&g.pictured_at) < 1000000000;
     const float shape = shape_now(worn);
     const double age = c->get_float(c->ctx, g.age);
     const int set = age >= -SOONEST && age <= LATEST ? (int)lround(age) : 0;
-    if (atomic_exchange(&g.set_age, set) != set && atomic_load(&g.measured_age) != UNKNOWN) { // the player knows better
+    if (atomic_exchange(&g.set_age, set) != set && atomic_load(&g.measured_age) != UNKNOWN) {
         atomic_store(&g.measured_age, UNKNOWN);
         g.script.agreed = 0;
         say(PENGVIN_LOG_INFO, "head look: from now on a picture is taken to be %d frames old, as set, and no more as measured", set);
@@ -729,8 +675,6 @@ bool head_tick(double dt, bool player_ready, float game_fov) {
     return true;
 }
 
-// The screen's own setting, kept here for its place in the list: the list is in the order of registering, and this one
-// belongs right under the world's.
 static void fit_setting(void) {
     const pengvin_config_api_t *c = &host->config;
     g.fitting = c->register_bool(c->ctx, text("glasses_fit"), text("Shrink the picture to fit AR glasses"),

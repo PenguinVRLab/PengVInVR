@@ -1,7 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Light from above, some from the player's eyes, and a pale edge, so that a dark glove can be told from a dark room. Writes
-// linear light, already multiplied by its alpha; the image's format encodes it.
 #version 450
 layout(push_constant) uniform P { mat4 eye_from_room; vec4 eye_alpha; vec4 glow_gain; } p;
 layout(location = 0) in vec3 room;

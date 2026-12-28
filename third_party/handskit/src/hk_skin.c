@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_skin.c — the joint route and the drawable rule. */
 #pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <string.h>
@@ -35,17 +34,15 @@ void hk_joint_matrix(const hk_hand_asset *a, const hk_pose *pose, int joint, flo
 {
     float R[3][3];
     const float *t = pose->p;
-    const float *b = a->ibm[joint]; /* column-major: b[c * 4 + r] */
+    const float *b = a->ibm[joint];
     int r, c;
     hk_quat_r33(pose->q, R);
     for (r = 0; r < 3; r++) {
         for (c = 0; c < 4; c++) {
-            /* (P B)[r][c] = sum_k R[r][k] B[k][c] + t[r] B[3][c] */
             m[r * 4 + c] = R[r][0] * b[c * 4 + 0] + R[r][1] * b[c * 4 + 1] + R[r][2] * b[c * 4 + 2] + t[r] * b[c * 4 + 3];
         }
     }
 }
-
 
 void hk_skin_matrices(const hk_hand_asset *a, const float M[HK_JOINTS][12], hk_vertex *out)
 {
@@ -62,7 +59,7 @@ void hk_skin_matrices(const hk_hand_asset *a, const float M[HK_JOINTS][12], hk_v
         int i, e, r;
         memset(B, 0, sizeof(B));
         for (i = 0; i < ninf; i++) {
-            if (w[i] > 0.0f) { /* a zero weight reads no matrix */
+            if (w[i] > 0.0f) {
                 const float *m = M[jk[i]];
                 for (e = 0; e < 12; e++) {
                     B[e] += w[i] * m[e];

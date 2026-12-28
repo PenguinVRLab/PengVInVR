@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_gltf.c — the loader and contract validator. */
 #pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <stdarg.h>
@@ -38,7 +37,6 @@ static hk_err refuse(char *why, size_t n, hk_err code, const char *fmt, ...)
     return code;
 }
 
-/* ---- a top-level-only reader of a JSON object (the scene's extras) ---------------------------- */
 typedef struct jr {
     const char *p;
 } jr;
@@ -50,8 +48,6 @@ static void jr_ws(jr *j)
     }
 }
 
-/* A JSON string at j->p into dst (n bytes, may be NULL); *over set when it did not fit. 0 when malformed. Escapes
- * other than \uXXXX are decoded; \uXXXX is kept as '?' (no key or value the contract names needs it). */
 static int jr_str(jr *j, char *dst, size_t n, int *over)
 {
     size_t k = 0;
@@ -84,7 +80,7 @@ static int jr_str(jr *j, char *dst, size_t n, int *over)
                 c = '?';
                 break;
             }
-            default: c = e; break; /* " \ / */
+            default: c = e; break;
             }
         }
         if (dst && k + 1 < n) {
@@ -103,7 +99,6 @@ static int jr_str(jr *j, char *dst, size_t n, int *over)
     return 1;
 }
 
-/* Skip one value: a string, an object or array (nested), or a scalar. 0 when malformed. */
 static int jr_skip(jr *j)
 {
     jr_ws(j);
@@ -140,8 +135,6 @@ static int jr_skip(jr *j)
     }
 }
 
-/* The string value of `key` at the top level of the object `json`. 1 = found (copied into val), 0 = absent (or json
- * NULL), -1 = present but not a string (or too long), -2 = malformed. A nested object's keys are never read. */
 static int extras_top_string(const char *json, const char *key, char *val, size_t n)
 {
     jr j;
@@ -194,13 +187,6 @@ static int extras_top_string(const char *json, const char *key, char *val, size_
     }
 }
 
-/* ---- the JSON chunk's nesting depth ------------------------------------------------------ */
-
-/* 1 when the GLB's first chunk nests objects and arrays deeper than `limit`. cgltf's tokenizer scans back over the
- * open tokens at each closing bracket, so its time grows with the square of the depth (a 390 KB file 40 000 deep took
- * 2 s, 200 000 deep over 30 s); this scan is linear. It reads at most the chunk length the header gives, within
- * `size`; a malformed header is left to cgltf_parse. A closing bracket never takes the depth below 0, so an
- * unbalanced prefix cannot hide depth that follows it. */
 static int glb_json_too_deep(const unsigned char *g, size_t size, unsigned limit)
 {
     size_t n, i;
@@ -234,9 +220,6 @@ static int glb_json_too_deep(const unsigned char *g, size_t size, unsigned limit
     return 0;
 }
 
-/* ---- the loader ------------------------------------------------------------------------------------------- */
-
-/* max |a*b - I| over the 16 entries (column-major 4x4s) */
 static float mat_mul_dev_identity(const float a[16], const float b[16])
 {
     float dev = 0.0f;
@@ -286,7 +269,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
     memset(&opt, 0, sizeof(opt));
     opt.type = cgltf_file_type_glb;
 
-    /* the container */
     if (!glb || size < 12 || memcmp(glb, "glTF", 4) != 0) {
         return refuse(why, why_len, HK_ERR_FORMAT, "not a binary glTF (.glb)");
     }
@@ -329,8 +311,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
         err = refuse(why, why_len, HK_ERR_FORMAT, "cgltf_validate failed (%d)", (int)res);
         goto done;
     }
-    /* a bufferView's byteStride is 0 (packed) or at least the element of each accessor on it; a shorter
-     * stride makes elements overlap, and cgltf_validate does not check it */
     {
         cgltf_size q;
         int stride_check = 1;
@@ -345,7 +325,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
         }
     }
 
-    /* the default scene's extras (else scenes[0]'s), top-level keys only */
     {
         const cgltf_scene *sc = d->scene ? d->scene : (d->scenes_count ? &d->scenes[0] : NULL);
         const char *ex = sc ? sc->extras.data : NULL;
@@ -371,7 +350,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
         }
     }
 
-    /* the skin, exactly the 26 joints, mapped by name */
     if (d->skins_count != 1) {
         err = refuse(why, why_len, HK_ERR_JOINTS, "%u skins; exactly one is allowed", (unsigned)d->skins_count);
         goto done;
@@ -383,8 +361,8 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
         const cgltf_mesh *mesh;
         const cgltf_primitive *prim;
         const cgltf_attribute *ap, *an, *ac, *aj, *aw;
-        int map[HK_JOINTS];   /* skin joint k -> joint value */
-        int named[HK_JOINTS]; /* the same, always by name */
+        int map[HK_JOINTS];
+        int named[HK_JOINTS];
         int seen[HK_JOINTS];
         float rest_pos[HK_JOINTS][3];
         float base[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -424,8 +402,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
             memcpy(out->rest[map[k]], rest, sizeof(rest));
             memcpy(rest_pos[named[k]], &rest[12], sizeof(rest_pos[0]));
             {
-                /* a NaN or an infinity passes the deviation test below (a NaN compares false, and the
-                 * running max drops it), so every entry of the IBM and of the rest transform must be finite */
                 int q, finite = 1;
                 for (q = 0; q < 16; q++) {
                     finite = finite && isfinite(m[q]) && isfinite(rest[q]);
@@ -451,7 +427,7 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
                         rot = fmaxf(rot, fabsf(rest[c * 4 + r] - (r == c ? 1.0f : 0.0f)));
                     }
                 }
-                if (off > 1e-3f || rot > 0.035f) { /* 1 mm; about 2 degrees */
+                if (off > 1e-3f || rot > 0.035f) {
                     err = refuse(why, why_len, HK_ERR_AXES, "the wrist's rest transform is not the identity at the "
                                  "origin (%.2g m, %.2g)", (double)off, (double)rot);
                     goto done;
@@ -459,7 +435,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
             }
         }
         if (side_from_thumb) {
-            /* Fallback: the right hand's thumb is on -X of its little finger */
             const hk_side guess = rest_pos[HK_THUMB_TIP][0] < rest_pos[HK_LITTLE_TIP][0] ? HK_RIGHT : HK_LEFT;
             if (guess != want) {
                 err = refuse(why, why_len, HK_ERR_SIDE, "the thumb's side is not the wanted hand");
@@ -473,7 +448,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
                 sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
         }
 
-        /* one skinned mesh node, one triangle primitive */
         for (i = 0; i < d->nodes_count; i++) {
             if (d->nodes[i].mesh) {
                 if (mnode) {
@@ -575,7 +549,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
                 goto done;
             }
             for (q = 0; q < 4; q++) {
-                /* every joint index is checked, whatever its weight */
                 if (jk[q] >= HK_JOINTS && !(lax_joints && w[q] == 0.0f)) {
                     err = refuse(why, why_len, HK_ERR_WEIGHTS_COUNT, "vertex %u: influence %d (joint %u, weight %g) "
                                  "is not a skin joint", (unsigned)v, q, (unsigned)jk[q], (double)w[q]);
@@ -597,8 +570,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
                     out->weighted_mask |= 1u << map[jk[q]];
                 }
             }
-            /* never renormalised. A NaN or infinite weight is a miss, and the sum test is written so that a
-             * NaN sum fails it */
             bad_sum = !(fabsf(sum - 1.0f) <= 1e-3f);
             if (!lax_weights && (negative || nonfinite || bad_sum)) {
                 err = refuse(why, why_len,
@@ -608,7 +579,6 @@ hk_err hk_gltf_load(const void *glb, size_t size, hk_side want, hk_hand_asset *o
                 goto done;
             }
         }
-        /* (cgltf_validate refuses an index past the vertex count first, as FORMAT) */
         for (i = 0; i < ni; i++) {
             const cgltf_size x = cgltf_accessor_read_index(prim->indices, i);
             if (x >= nv) {
