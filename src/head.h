@@ -17,6 +17,8 @@
 
 // ---- Script thread
 void head_start(void); // the settings
+// Any thread. Whether the picture is to be made to fit glasses: 1 or 0 as the player has it, below 0 while the setting is not there yet.
+int head_fit_wanted(void);
 // game_fov: what the game last wrote, 0 when not known. True while the game's camera is to be changed.
 bool head_tick(double dt, bool player_ready, float game_fov);
 void head_probe(bool on); // the camera probe's steps are coming, or are over

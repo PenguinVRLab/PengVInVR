@@ -42,7 +42,7 @@ controller, punches, and reloading by hand. PengVIn itself is not changed.
 
 For first-person VR switch these on as well, on the same page:
 
-- **Head look** and **The world around you, in first person**
+- **Head look** and **World projection**
 - **Play with VR controllers**
 - **Reload by hand**, if you want to. **Training mode** shows you how: a drawn pouch with magazines on your belt and, with Reload by hand on *Full*, words for the next step.
 
@@ -61,7 +61,7 @@ They should be found the same way and should work as well, but we cannot say wit
 
 **What you see.** A large flat screen in front of you. Glasses show a much smaller part of your view than a headset does, so the picture is shrunk to fit them, and you see
 all of it. That is the setting **Shrink the picture to fit AR glasses**, which is on at first. Off: the picture is larger than the glasses show, so its edges are out of
-sight, but looking around with Head look feels quicker. **The world around you, in first person** only does something with it off. The glasses know which way your head
+sight, but looking around with Head look feels quicker. The glasses know which way your head
 turns, but not where it is: the screen stays put when you look away, and leaning toward it changes nothing.
 
 **Start.**
@@ -77,6 +77,8 @@ may first have to allow your user to use the glasses over USB.
 your hands on the character, aiming by hand, punches with your fist, and reloading by hand.
 
 **Head look.** Off at first. On: turning your head turns the game's view in first person, and the picture stays in front of your eyes.
+While you aim, the view stops turning with your head, and the picture stays where it was until you stop aiming.
+**World projection** adds nothing to it while **Shrink the picture to fit AR glasses** is on.
 
 **Recentre.** Ctrl+F9, or L1, R1 and both stick clicks together on a gamepad. It puts the screen where you are looking. Use it when the screen has drifted to a side.
 
@@ -88,6 +90,7 @@ currently have access to anything other than a RayNeo Air 3s. Anyone who wants t
 
 - `the glasses are not plugged in` or `no headset service is running`: the mod does not see them. Check the cable and the port.
 - `the headset service does not start`: it sees them, but their driver did not start. `journalctl --user -u 'pengvin-vr-*'` tells more.
+- Neither of these: your user may not be allowed to use the glasses over USB. The same `journalctl` command then shows `could not open the glasses over USB`.
 
 ## Controls
 
@@ -154,6 +157,9 @@ On the Steam Machine a lower **Output resolution** should run faster: a headset 
 - With bare hands instead of controllers only a pinch works, as the trigger. A Quest may change over to bare hands by itself; that can be turned off in its settings.
 - **Black edges when you turn your head fast.** By the way: a wider field of view (*My own field of view*) can, technically, lessen them.
 - AR glasses (RayNeo Air 3s) run at about 15 pictures a second on a Steam Deck, and with head look the view is slow to follow your head. See [AR glasses](#ar-glasses).
+- Every picture takes a detour through main memory on its way to the headset: PengVIn gives a mod the picture as a copy, and the mod sends it back to the graphics card.
+  That costs time on every picture, more with a larger **Output resolution**, and a faster graphics card will probably not help much. We are working on keeping the picture
+  on the graphics card.
 
 ## When something is wrong
 

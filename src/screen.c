@@ -63,7 +63,7 @@ typedef struct {
 } picture;
 
 static struct {
-    pengvin_config_id_t on, width, distance, kind, sound, fitted;
+    pengvin_config_id_t on, width, distance, kind, sound;
     pthread_t thread;
     pthread_mutex_t lock; // stop, box
     pthread_cond_t wake;
@@ -564,7 +564,9 @@ static void look_for_glasses(headset *h, XrTime at) {
 // The player can turn it on and off at any time.
 static void fit_or_not(headset *h) {
     if (atomic_load(&s.left)) return;
-    const float fit = host->config.get_bool(host->config.ctx, s.fitted) ? h->fits : 0;
+    const int wanted = head_fit_wanted();
+    if (wanted < 0) return; // the setting is not there yet: nothing is decided
+    const float fit = wanted ? h->fits : 0;
     if (fit == h->fit) return;
     h->fit = fit;
     h->anchored = false; // on glasses the screen is put where the eyes look, up and down too
@@ -912,9 +914,6 @@ bool screen_start(void) {
     s.distance = c->register_float(c->ctx, text("screen_distance"), text("Screen distance"),
                                    text("In metres. Under 0.8 the drawn hands do not look right over it."), 2, 0.5, 10, 0.1,
                                    NULL, 0);
-    s.fitted = c->register_bool(c->ctx, text("glasses_fit"), text("Shrink the picture to fit AR glasses"),
-                                text("So that you see all of it, with its edges. Off: the picture is larger than the glasses show, and looking around "
-                                     "with Head look feels quicker. VR headsets are not affected."), true, NULL, 0);
     if (!add_hotkey("recentre", "Recentre the screen", "Puts the screen in front of where you are looking. On a gamepad: L1, R1 and both stick clicks together. "
                     "On VR controllers: both grips and both stick clicks.", PENGVIN_VK_F9,
                     on_recentre))
