@@ -26,17 +26,18 @@ controller, punches, and reloading by hand. PengVIn itself is not changed.
 
 ## What you need
 
-- The mod was made with PengVIn 0.3.2; newer ones have not been tried. With another version of the game the parts
-  that change the game stay off, and its log says so.
+- We tested with PengVIn 0.3.2; newer versions should work as long as they run that same game version. With any other game version, head look, aiming,
+  punches and reloading by hand turn themselves off.
 - Linux with an AMD graphics card (Vulkan 1.3). NVIDIA has not been tried.
-- A headset that works with [WiVRn](https://github.com/WiVRn/WiVRn), such as a Quest 3: the app on the headset, and the flatpak `io.github.wivrn.wivrn` on
+- A headset or AR glasses. For the glasses (RayNeo Air 3s), see [AR glasses](#ar-glasses).
+- A headset has to work with [WiVRn](https://github.com/WiVRn/WiVRn), such as a Quest 3: the app on the headset, and the flatpak `io.github.wivrn.wivrn` on
   the computer, both the same version. Pair the headset in WiVRn's own app once, before the first game. SteamVR through the system's OpenXR may work and has not been tried.
 
 ## Install
 
 1. Get `PengVInVR-0.4.0.tar.xz` from this page's Releases, and unpack it into PengVIn's mods folder, so that there is a folder `~/.local/share/PengVIn/mods/pengvin-vr`. If you chose another mods folder in the launcher, use that one.
 2. PengVIn Launcher, Mods: switch on **PengVInVR**. Its options appear there once the game has been started with it.
-3. Start the game, and open Pause, Settings, PengVIn, Mods. Set **Headset** to *Headset (WiVRn)*: from then on the mod starts WiVRn by itself, for as long as the game runs.
+3. Start the game, and open Pause, Settings, PengVIn, Mods. Set **Headset** to *Headset (WiVRn)*: from then on the mod starts WiVRn by itself, for as long as the game runs. With AR glasses, leave it on *Automatic*.
 4. Put the headset on and connect in the WiVRn app. The game is on a large screen in front of you.
 
 For first-person VR switch these on as well, on the same page:
@@ -50,6 +51,42 @@ To update, close the game and put the new folder in place of the old one; your s
 
 **If it runs slowly:** the game draws as many pixels as your television has. In Pause, Settings, PengVIn set **Output resolution** to 2560x1440 or 1920x1080; a headset
 shows no more than that anyway.
+
+## AR glasses
+
+The mod also shows the game in AR glasses. It has been tested with a Steam Deck and RayNeo Air 3s. Their driver, PenguinLens, is in the download: there is nothing
+else to install.
+
+**What you see.** A large flat screen in front of you. Glasses show a much smaller part of your view than a headset does, so the picture is made to fit them. They know
+which way your head turns, but not where it is: the screen stays put when you look away, and leaning toward it changes nothing.
+
+**Start.**
+
+1. On a Steam Deck, switch to Desktop Mode. Game Mode has not been tried.
+2. Plug the glasses into the USB-C port.
+3. Start the game and leave **Headset** on *Automatic*. The mod finds the glasses, switches them to 3D and shows the game in them.
+
+You can also plug them in while the game runs. When the game ends, they go back to 2D. SteamOS needed no extra setup. Other Linux systems have not been tried: there you
+may first have to allow your user to use the glasses over USB.
+
+**What you play with.** A gamepad, the Steam Deck's own controls, or a keyboard and mouse. Glasses have no controllers, so the parts made for VR controllers do nothing:
+your hands on the character, aiming by hand, punches with your fist, and reloading by hand.
+
+**Head look.** Off at first. On: turning your head turns the game's view in first person, and the picture stays in front of your eyes.
+
+**Recentre.** Ctrl+F9, or L1, R1 and both stick clicks together on a gamepad. It puts the screen where you are looking. Use it when the screen has drifted to a side.
+
+**Shrink the picture to fit AR glasses.** On at first: you see the whole picture. Off: the picture is larger than the glasses show, so its edges are out of sight, but
+looking around with Head look feels quicker. **The world around you, in first person** only does something with this off.
+
+**Other glasses.** PenguinLens currently supports RayNeo glasses only. PenguinVR intends to add support for all major brands into PenguinLens in due time, but does not
+currently have access to anything other than a RayNeo Air 3s. Anyone who wants to fork PenguinLens or otherwise help us add support for other devices is more than welcome to join
+[our Discord](https://discord.gg/qZQw6GRY8j) to collaborate with us.
+
+**If the glasses stay dark,** look in the mod's log, `.pengvin/logs/pengvin-vr.log` in the mods folder:
+
+- `the glasses are not plugged in` or `no headset service is running`: the mod does not see them. Check the cable and the port.
+- `the headset service does not start`: it sees them, but their driver did not start. `journalctl --user -u 'pengvin-vr-*'` tells more.
 
 ## Controls
 
@@ -97,8 +134,7 @@ A connected gamepad keeps working beside them. The button names are those of a P
 - With Reload by hand on, revolvers and shotguns still reload by themselves when empty. On *Easy*, every gun does.
 - With bare hands instead of controllers only a pinch works, as the trigger. A Quest may change over to bare hands by itself; that can be turned off in its settings.
 - **Black edges when you turn your head fast.** By the way: a wider field of view (*My own field of view*) can, technically, lessen them.
-- AR glasses (RayNeo Air 3s, through PenguinLens, whose driver is in the download) run at about 15 pictures a second on a Steam Deck. The picture is shrunk to fit what they
-  show, and with head look the view is slow to follow your head. *Shrink the picture to fit AR glasses* turns that off: looking around feels quicker, and the edges of the picture are out of sight.
+- AR glasses run at about 15 pictures a second on a Steam Deck, and with head look the view is slow to follow your head. See [AR glasses](#ar-glasses).
 
 ## When something is wrong
 
