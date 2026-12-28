@@ -1,0 +1,7 @@
+name = "PengVInVR"
+version = "0.4.0"
+author = "PenguinVR"
+description = "VR headsets and AR glasses. The game on a large screen; in first person the world around you, aiming by hand, punches and reloading by hand. Ctrl+F9 puts the view in front of you. An early test version."
+library = "libpengvin_vr.so"
+enabled = false
+abi = "1.1"
