@@ -29,7 +29,7 @@ controller, punches, and reloading by hand. PengVIn itself is not changed.
 - We tested with PengVIn 0.3.2; newer versions should work as long as they run that same game version. With any other game version, head look, aiming,
   punches and reloading by hand turn themselves off.
 - Linux with an AMD graphics card (Vulkan 1.3). Tested on a Steam Machine and a Steam Deck, see [Tested hardware](#tested-hardware). NVIDIA has not been tried.
-- A headset or AR glasses. For the glasses (RayNeo Air 3s), see [AR glasses](#ar-glasses).
+- A headset or AR glasses. For now RayNeo glasses only, see [AR glasses](#ar-glasses).
 - A headset has to work with [WiVRn](https://github.com/WiVRn/WiVRn), such as a Quest 3: the app on the headset, and the flatpak `io.github.wivrn.wivrn` on
   the computer, both the same version. Pair the headset in WiVRn's own app once, before the first game. SteamVR through the system's OpenXR may work and has not been tried.
 
@@ -54,11 +54,15 @@ shows no more than that anyway.
 
 ## AR glasses
 
-The mod also shows the game in AR glasses. It has been tested with a Steam Deck and RayNeo Air 3s. Their driver, PenguinLens, is in the download: there is nothing
-else to install.
+The mod shows the game in AR glasses through PenguinLens, our bundled library that brings AR glasses support to our OpenXR games and emulators. PenguinLens currently
+supports RayNeo glasses only, with plans to expand to every major manufacturer. Today it finds glasses by the USB ID of the RayNeo Air 3s (`1bbb:af50`), and it has been
+tested with those on a Steam Deck. At least 11 other RayNeo models share that USB ID, among them the Air 2, Air 2s, Air 3, Air 3s Pro and Air 4.
+They should be found the same way and should work as well, but we cannot say without testing them. PenguinLens is in the download: there is nothing else to install.
 
-**What you see.** A large flat screen in front of you. Glasses show a much smaller part of your view than a headset does, so the picture is made to fit them. They know
-which way your head turns, but not where it is: the screen stays put when you look away, and leaning toward it changes nothing.
+**What you see.** A large flat screen in front of you. Glasses show a much smaller part of your view than a headset does, so the picture is shrunk to fit them, and you see
+all of it. That is the setting **Shrink the picture to fit AR glasses**, which is on at first. Off: the picture is larger than the glasses show, so its edges are out of
+sight, but looking around with Head look feels quicker. **The world around you, in first person** only does something with it off. The glasses know which way your head
+turns, but not where it is: the screen stays put when you look away, and leaning toward it changes nothing.
 
 **Start.**
 
@@ -75,9 +79,6 @@ your hands on the character, aiming by hand, punches with your fist, and reloadi
 **Head look.** Off at first. On: turning your head turns the game's view in first person, and the picture stays in front of your eyes.
 
 **Recentre.** Ctrl+F9, or L1, R1 and both stick clicks together on a gamepad. It puts the screen where you are looking. Use it when the screen has drifted to a side.
-
-**Shrink the picture to fit AR glasses.** On at first: you see the whole picture. Off: the picture is larger than the glasses show, so its edges are out of sight, but
-looking around with Head look feels quicker. **The world around you, in first person** only does something with this off.
 
 **Other glasses.** PenguinLens currently supports RayNeo glasses only. PenguinVR intends to add support for all major brands into PenguinLens in due time, but does not
 currently have access to anything other than a RayNeo Air 3s. Anyone who wants to fork PenguinLens or otherwise help us add support for other devices is more than welcome to join
@@ -152,7 +153,7 @@ On the Steam Machine a lower **Output resolution** should run faster: a headset 
 - With Reload by hand on, revolvers and shotguns still reload by themselves when empty. On *Easy*, every gun does.
 - With bare hands instead of controllers only a pinch works, as the trigger. A Quest may change over to bare hands by itself; that can be turned off in its settings.
 - **Black edges when you turn your head fast.** By the way: a wider field of view (*My own field of view*) can, technically, lessen them.
-- AR glasses run at about 15 pictures a second on a Steam Deck, and with head look the view is slow to follow your head. See [AR glasses](#ar-glasses).
+- AR glasses (RayNeo Air 3s) run at about 15 pictures a second on a Steam Deck, and with head look the view is slow to follow your head. See [AR glasses](#ar-glasses).
 
 ## When something is wrong
 
