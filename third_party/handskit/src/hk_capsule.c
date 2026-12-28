@@ -1,8 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* hk_capsule.c — the capsule hand. The trigonometry table
- * is computed per call: no static state. */
 #pragma STDC FP_CONTRACT OFF
 #include <math.h>
 #include <string.h>
@@ -75,7 +73,6 @@ int hk_layer_needed(const hk_hand_joints h[2])
     return 0;
 }
 
-/* ---- mesh ---- */
 typedef hk_cap_tables tabs;
 
 static void tables(tabs *t, int sphere)
@@ -104,7 +101,6 @@ void hk_cap_tables_init(hk_cap_tables *t)
     tables(t, 1);
 }
 
-/* the caller's tables, else computed into *own */
 static const tabs *get_tables(const hk_mesh *m, tabs *own, int sphere)
 {
     if (m->tables) {
@@ -145,7 +141,6 @@ static void put_vertex(hk_mesh *m, const float p[3], const float n_in[3])
     memcpy(v->n, n, sizeof(v->n));
 }
 
-/* counter-clockwise from outside */
 static void put_tri(hk_mesh *m, uint32_t a, uint32_t b, uint32_t c)
 {
     int swap = 0;
@@ -170,8 +165,6 @@ static void mesh_sphere(hk_mesh *m, const float c[3], float r)
         hk_v3_add(c, p, p);
         put_vertex(m, p, t->sphere_n[k]);
     }
-    /* y = cos(phi) up, x = sin(phi)cos(th), z = sin(phi)sin(th): with the ring below (ring+1) and the next segment
-     * (s+1), (a, b+1, b) is counter-clockwise from outside. */
     for (ring = 0; ring < HK_CAP_RINGS; ring++) {
         for (s = 0; s < HK_CAP_SEG; s++) {
             const uint32_t a = base + ring * (HK_CAP_SEG + 1) + s;
@@ -192,7 +185,6 @@ static void perp(const float v[3], float o[3])
     }
     hk_v3_cross(a, v, x);
     {
-        /* A near-zero vector becomes +Y */
         const float l = sqrtf(hk_v3_dot(x, x));
         if (l > 1e-9f) {
             hk_v3_scale(x, 1.0f / l, o);
@@ -224,8 +216,7 @@ static void mesh_tube(hk_mesh *m, const hk_capsule *c)
     len = sqrtf(hk_v3_dot(ab, ab));
     hk_v3_scale(ab, 1.0f / len, axis);
     perp(axis, u);
-    hk_v3_cross(axis, u, w); /* u, w, axis right-handed */
-    /* a tapered tube's normal leans against the taper: n = radial - axis * (rb - ra) / len */
+    hk_v3_cross(axis, u, w);
     lean = (c->rb - c->ra) / len;
     t = get_tables(m, &own, 0);
     for (s = 0; s < HK_CAP_SEG; s++) {

@@ -16,57 +16,52 @@
 #include <string.h>
 #include <time.h>
 
-#define FRESH_NS 100000000 // what one thread tells another is nothing after this
-#define ASK_NS 100000000   // from one question whether the player is on foot to the next
-#define TOLD_EVERY 5.0     // seconds of aiming
-#define UP_AFTER 0.15      // seconds that a gun has to be up before the game aims, for one that only swings by,
-#define DOWN_AFTER 0.35    // and down before it no longer does
-#define WHEEL_NS 200000000  // L1 held for longer than this opens the weapon wheel
-#define CENTRED 0.15f       // of the stick: it is let go of
-#define REST_NS 3000000000 // a look that did not follow the head is left alone for this
+#define FRESH_NS 100000000
+#define ASK_NS 100000000
+#define TOLD_EVERY 5.0
+#define UP_AFTER 0.15
+#define DOWN_AFTER 0.35
+#define WHEEL_NS 200000000
+#define CENTRED 0.15f
+#define REST_NS 3000000000
 #define RADIANS 0.01745329f
 
 static struct {
     pengvin_config_id_t on, inverted, follows, edge_at, raise;
-    // Script thread to camera threads.
     _Atomic float hand_yaw, hand_pitch;
     _Atomic int64_t hand_at;
-    atomic_bool points, there; // there: the game's look is where the hand points
-    atomic_bool engaged; // camera threads to the script thread: an aim by hand is under way
-    bool pointed, hinted, on_foot; // script thread, and the next too
-    bool up, with_eyes;            // the gun is up; the player sees through the character's eyes
-    double up_for;                 // seconds that it has been otherwise
-    int64_t looked;                // for on_foot
-    _Atomic int64_t pad_at, headed_at; // headed_at: when the head was last in the camera
-    atomic_bool wanted, pitch_inverted, armed; // armed: a gun is out, and where it shoots is to be seen
-    atomic_bool along;             // the look may follow the head, and the body with it,
-    _Atomic float edge;            // from this far on
-    _Atomic float body_yaw;        // camera threads to the script thread: where it is held
+    atomic_bool points, there;
+    atomic_bool engaged;
+    bool pointed, hinted, on_foot;
+    bool up, with_eyes;
+    double up_for;
+    int64_t looked;
+    _Atomic int64_t pad_at, headed_at;
+    atomic_bool wanted, pitch_inverted, armed;
+    atomic_bool along;
+    _Atomic float edge;
+    _Atomic float body_yaw;
     _Atomic int64_t body_at;
     atomic_bool body_aims;
-    // Pad thread to camera threads and back.
     _Atomic float own;
     _Atomic float x, y;
     _Atomic int64_t steered_at;
-    // Camera threads: where the look is to be. ahead: the room's direction the view is at; add the hand's to it.
-    atomic_bool exact, by_hand; // the look is set and not steered; it follows the hand and not the view
+    atomic_bool exact, by_hand;
     _Atomic float to_yaw, to_pitch, ahead;
-    // Camera threads' own.
     aim_state state;
     aim_follow follow;
-    unsigned turns; // look_turns() when the last place was given
-    bool can;        // the look can be set at all,
-    int strikes;     // and aims in which the camera did not follow
-    int64_t rests;   // no following the head before this
-    bool headed;     // the head is in the camera: the game's own crosshair is not where it aims
+    unsigned turns;
+    bool can;
+    int strikes;
+    int64_t rests;
+    bool headed;
     int64_t frame_at;
-    // Camera threads to the script thread, for the log.
     _Atomic float off_sum;
     atomic_uint off_count;
     _Atomic float behind;
-    double told; // script thread
-    bool turns_body; // script thread
-    int misses;      // camera thread: looks tried in a row while the body goes along, and none of them it
+    double told;
+    bool turns_body;
+    int misses;
 } a;
 
 static int64_t now_ns(void) {
@@ -75,7 +70,6 @@ static int64_t now_ns(void) {
     return t.tv_sec * 1000000000ll + t.tv_nsec;
 }
 
-// Asked in the middle of the game's update of the look: the hand has been read since the camera's last frame.
 static bool wish(float *to_yaw, float *to_pitch) {
     const int64_t steered = atomic_load(&a.steered_at);
     if (!atomic_load(&a.exact) || !steered || now_ns() - steered >= FRESH_NS) return false;
@@ -105,16 +99,14 @@ void aim_start(void) {
                                   text("When the game's own look is set to inverted."), false, NULL, 0);
 }
 
-// Where the gun points, as the head sees it.
 static void barrel_seen(const reload_view *seen, const reload_hand *hand, float barrel[3]) {
     const float way[4] = {hand->way.x, hand->way.y, hand->way.z, hand->way.w};
     const float back[4] = {-seen->head_way.x, -seen->head_way.y, -seen->head_way.z, seen->head_way.w};
     float in_room[3];
-    view_rotate(way, (const float[3]){0, -1, 0}, in_room); // the grip pose's -y, as the drawn gun has it
+    view_rotate(way, (const float[3]){0, -1, 0}, in_room);
     view_rotate(back, in_room, barrel);
 }
 
-// In VR a gun that is up is one that aims. People see it on them only while the game itself aims.
 static void raise(double dt, bool out) {
     bool up = out && a.on_foot && a.with_eyes && host->config.get_bool(host->config.ctx, a.raise);
     const bool may = up;
@@ -161,7 +153,6 @@ void aim_tick(double dt) {
     a.told = 0;
 }
 
-// The yaw of where a turn in the room points its own right: it holds while the head nods, unlike its forward.
 static float yaw_of(const float turn[4]) {
     float right[3];
     view_rotate(turn, (const float[3]){1, 0, 0}, right);
@@ -170,7 +161,6 @@ static float yaw_of(const float turn[4]) {
 
 bool aim_hand(bool player_ready) {
     if (!atomic_load(&a.wanted) || !player_ready) return false;
-    // In a vehicle the view has to turn with it, which a view taken from the room does not.
     const int64_t now = now_ns();
     if (now - a.looked >= ASK_NS || !atomic_load(&a.engaged)) a.on_foot = game_on_foot(), a.looked = now;
     if (!a.on_foot) return false;
@@ -178,7 +168,6 @@ bool aim_hand(bool player_ready) {
     controllers_see(&seen);
     const reload_hand *hand = &seen.hand[weapon_left_handed() ? 0 : 1];
     if (!seen.head_known || !hand->held || !sound(hand->at, hand->way) || !sound(seen.head, seen.head_way)) {
-        // Lost while aiming: as lowered. Giving the aim up here would throw the view to wherever the hand had the game look.
         if (!atomic_load(&a.engaged)) return false;
         a.pointed = false;
         atomic_store(&a.points, false);
@@ -193,7 +182,7 @@ bool aim_hand(bool player_ready) {
     if (points != a.pointed)
         say(PENGVIN_LOG_INFO, "aim: %s", points ? "the gun points at the screen" : "the gun is lowered: the game aims straight ahead");
     a.pointed = points;
-    if (points) { // where it points, no further out than the picture's edge
+    if (points) {
         const float there[3] = {at[0] * tan_v * shape, at[1] * tan_v, -1}, length = hypotf(hypotf(there[0], there[1]), there[2]);
         view_rotate(head, there, barrel);
         atomic_store(&a.hand_yaw, aim_wrap(atan2f(-barrel[0], -barrel[2]) - yaw_of(head)));
@@ -204,7 +193,6 @@ bool aim_hand(bool player_ready) {
     return true;
 }
 
-// The game's camera has z up: heading 0 is +y, and it grows to the left.
 static bool heading(const float camera[], float *yaw, float *pitch) {
     const float *forward = camera + 4;
     *yaw = atan2f(-forward[0], forward[1]);
@@ -212,13 +200,13 @@ static bool heading(const float camera[], float *yaw, float *pitch) {
     return isfinite(*yaw + *pitch);
 }
 
-#define MISSES 4  // looks tried, half a second each, before the body is left alone for a while
-#define STRIKES 3 // aims in a row in which the camera went with no look: from then on it is steered
+#define MISSES 4
+#define STRIKES 3
 
 void aim_camera(head_view *v, const float base[], const float look[], bool stepping) {
     aim_state *s = &a.state;
     a.headed = v->part >= 0.99f;
-    if (!a.headed) { // the head is not in the camera: a cutscene, a menu, head look off
+    if (!a.headed) {
         *s = (aim_state){0};
         a.frame_at = 0;
         atomic_store(&a.steered_at, 0), atomic_store(&a.body_at, 0);
@@ -258,7 +246,7 @@ void aim_camera(head_view *v, const float base[], const float look[], bool stepp
             atomic_store(&a.behind, a.follow.behind);
             if (!there) {
                 look_tell();
-                const bool along = s->mode == AIM_ALONG; // something of the game holds the look: that is no fault of it
+                const bool along = s->mode == AIM_ALONG;
                 const bool other = look_next() && !(along && ++a.misses >= MISSES);
                 if (!other && along) a.rests = now + REST_NS, a.misses = 0;
                 else if (!other) atomic_store(&a.exact, false), a.strikes++;
@@ -287,14 +275,12 @@ void aim_camera(head_view *v, const float base[], const float look[], bool stepp
     }
     if (s->mode == AIM_OFF && !(s->weight > 0)) return;
     v->level += (1 - v->level) * s->weight;
-    // About the line straight up, before the head: the camera is level by now as far as the weight has come.
     const float by = aim_turn(s, base_yaw), half = by / 2;
     const float h[4] = {v->turn[0], v->turn[1], v->turn[2], v->turn[3]}, sine = sinf(half), cosine = cosf(half);
     v->turn[0] = cosine * h[0] + sine * h[2];
     v->turn[1] = cosine * h[1] + sine * h[3];
     v->turn[2] = cosine * h[2] - sine * h[0];
     v->turn[3] = cosine * h[3] - sine * h[1];
-    // The lean is measured along the camera's right and forward, which the turn moves too.
     const float right = v->lean[0], ahead = v->lean[1];
     v->lean[0] = right * cosf(by) - ahead * sinf(by);
     v->lean[1] = right * sinf(by) + ahead * cosf(by);
@@ -321,12 +307,10 @@ bool aim_there(void) { return atomic_load(&a.there); }
 bool aim_wanted(void) { return atomic_load(&a.wanted); }
 
 void aim_pad(uint32_t slot, pengvin_pad_t *pad) {
-    static float own; // PengVIn's input thread: the hardest of all the pads' sticks
-    static struct { int64_t since; bool pushed; } wheels[4]; // since when L1 is held; pushed: for the wheel, and not let go of yet
+    static float own;
+    static struct { int64_t since; bool pushed; } wheels[4];
     const int64_t now = now_ns();
     atomic_store(&a.pad_at, now);
-    // While L1 is held the right stick points at a weapon in the wheel: it is the game's, and turns no view. Whoever closes
-    // the wheel has it pushed still, and that is no turn either.
     const bool held = pad->buttons & PENGVIN_PAD_LEFT_SHOULDER, centred = hypotf(pad->right_x, pad->right_y) < CENTRED;
     if (slot < 4) {
         if (!held) wheels[slot].since = 0;
@@ -338,10 +322,10 @@ void aim_pad(uint32_t slot, pengvin_pad_t *pad) {
     const float turns = (held || pushed) ? 0 : pad->right_x;
     if (slot == 0 || fabsf(turns) > fabsf(own)) own = turns;
     atomic_store(&a.own, own);
-    if (pushed && !held && now - atomic_load(&a.headed_at) < FRESH_NS) pad->right_x = pad->right_y = 0; // nor by the game
+    if (pushed && !held && now - atomic_load(&a.headed_at) < FRESH_NS) pad->right_x = pad->right_y = 0;
     const int64_t steered = atomic_load(&a.steered_at);
     if (!steered || now - steered >= FRESH_NS || held) return;
-    const bool exact = atomic_load(&a.exact); // then the stick would only turn it away again
+    const bool exact = atomic_load(&a.exact);
     pad->right_x = exact ? 0 : atomic_load(&a.x);
     pad->right_y = exact ? 0 : atomic_load(&a.y);
 }

@@ -1,14 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The virtual screen: PengVIn's finished picture, HUD included, on a flat screen that stands still in front of the
-// player, through the OpenXR service of a headset (WiVRn) or of the PenguinLens glasses; see runtime.c.
-//
-// The picture comes from PengVIn's card grab: the frame as presented, as display-encoded RGBA8 in memory, read back on
-// a thread of PengVIn's own. It is copied unchanged into an sRGB swapchain on this module's own Vulkan device, so
-// nothing here touches PengVIn's device or queues.
-//
-// Threads: PengVIn's grab thread puts a picture in the mailbox; the thread here owns OpenXR and Vulkan. Frames are
-// asked for only while the headset shows them.
 
 #define _GNU_SOURCE
 #include "aim_core.h"
@@ -37,53 +28,50 @@
 #include "controllers.h"
 #include "draw.h"
 
-#define RETRY_SECONDS 10  // between looks for a headset
-#define SYSTEM_SECONDS 60 // the same through the system's OpenXR, which fills the game's log at each failure
-// Glasses show a small part of what a headset does, and a screen made for a headset runs out of it on every side. So there it is
-// made smaller, its shape kept, until it is this much of what they show.
-#define GLASSES_UNDER 60 // degrees from top to bottom: headsets see 90 and more, glasses 20 to 30
-#define FILLS (0.85f) // of their height
-#define FILLS_ACROSS 0.95f // and no more than this of their width, for a very wide picture
-#define LEAST_SEEN 15 // degrees: whatever they say they show, the picture never becomes a strip
+#define RETRY_SECONDS 10
+#define SYSTEM_SECONDS 60
+#define GLASSES_UNDER 60
+#define FILLS (0.85f)
+#define FILLS_ACROSS 0.95f
+#define LEAST_SEEN 15
 #ifndef START_SECONDS
-#define START_SECONDS 15 // a service gets this long to start, with a look every second
+#define START_SECONDS 15
 #endif
-#define EXIT_SECONDS 3    // for the runtime to end a session
-#define QUIT_SECONDS 1    // the same when the game quits: less than module.c waits
-#define FAR_AWAY 100.0f   // metres to the world around the viewer: two eyes see it 0.04 degrees apart
-#define IN_FLIGHT 3u      // grabs asked for and not yet answered
-#define LOST_NS 500000000 // a grab not answered by then never will be
-#define EMPTY_NS 3000000000 // the headset is on without a picture for this long before the log says so
+#define EXIT_SECONDS 3
+#define QUIT_SECONDS 1
+#define FAR_AWAY 100.0f
+#define IN_FLIGHT 3u
+#define LOST_NS 500000000
+#define EMPTY_NS 3000000000
 
 typedef struct {
     uint8_t *rgba;
     size_t capacity;
     uint32_t width, height;
-    unsigned asked; // the newest frame of the game's camera when it was asked for (head.c)
+    unsigned asked;
 } picture;
 
 static struct {
     pengvin_config_id_t on, width, distance, kind, sound;
     pthread_t thread;
-    pthread_mutex_t lock; // stop, box
+    pthread_mutex_t lock;
     pthread_cond_t wake;
     bool stop;
-    bool again; // a setting was changed: look at once
-    picture box; // the newest picture not yet shown
+    bool again;
+    picture box;
     bool box_full;
     uint32_t box_seq;
 
-    atomic_bool wanted;   // the headset shows frames
+    atomic_bool wanted;
     atomic_bool recentre;
-    atomic_bool waiting; // in xrCreateInstance, which WiVRn answers only once a headset is there
-    atomic_bool left; // the game went on quitting without the thread: it may not touch PengVIn any more
+    atomic_bool waiting;
+    atomic_bool left;
     atomic_uint asked, answered;
-    atomic_uint asked_when[16]; // picture.asked, by the request's number
+    atomic_uint asked_when[16];
     _Atomic int64_t asked_at, ticked_at;
-    atomic_bool sound_wanted; // as the game's thread read it last: the headset's may outlive the game's table of functions
-    // The headset's thread's own.
-    unsigned shown;    // picture.asked of the one it took last
-    unsigned placings; // how often the screen was placed, in all sessions
+    atomic_bool sound_wanted;
+    unsigned shown;
+    unsigned placings;
 } s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER};
 
 static int64_t now_ns(void) {
@@ -108,15 +96,13 @@ static bool room_for(picture *p, size_t bytes) {
     return true;
 }
 
-// ---- Pictures from PengVIn
-
 static void ask(void) {
     if (!atomic_load(&s.wanted) || atomic_load(&s.left)) return;
     const int64_t now = now_ns();
     if (atomic_load(&s.asked) - atomic_load(&s.answered) >= IN_FLIGHT && now - atomic_load(&s.asked_at) < LOST_NS) return;
     atomic_store(&s.asked_at, now);
     uint32_t seq = atomic_fetch_add(&s.asked, 1) + 1;
-    if (seq == 0) seq = atomic_fetch_add(&s.asked, 1) + 1; // 0 cancels a request
+    if (seq == 0) seq = atomic_fetch_add(&s.asked, 1) + 1;
     atomic_store(&s.asked_when[seq % 16], head_frame());
     host->gpu_ext.card_grab_request_cropped(host->gpu_ext.ctx, seq, false, NULL);
 }
@@ -124,7 +110,6 @@ static void ask(void) {
 static void on_picture(uintptr_t user, uint32_t seq, uint32_t width, uint32_t height, bool has_rect,
                        const uint32_t (*rect)[4], const uint8_t *rgba, size_t bytes) {
     (void)user, (void)has_rect, (void)rect;
-    // Each grab ends on a thread of its own: an older one can come after a newer.
     unsigned answered = atomic_load(&s.answered);
     while ((int32_t)(seq - answered) > 0 && !atomic_compare_exchange_weak(&s.answered, &answered, seq)) {}
     if (!rgba || !width || !height || bytes < (size_t)width * height * 4) return;
@@ -144,7 +129,6 @@ static void on_picture(uintptr_t user, uint32_t seq, uint32_t width, uint32_t he
 static void on_grab(uintptr_t user) {
     (void)user;
     host->gpu_ext.card_grab_take_cropped(host->gpu_ext.ctx, on_picture, 0);
-    // The game's own ticks ask for the next one; a menu can have none.
     if (now_ns() - atomic_load(&s.ticked_at) > 100000000) ask();
 }
 
@@ -167,8 +151,6 @@ static bool take_picture(picture *into) {
     pthread_mutex_unlock(&s.lock);
     return full;
 }
-
-// ---- The headset
 
 #define XR_FUNCTIONS(X)                                                                                                 \
     X(DestroyInstance) X(GetInstanceProperties) X(GetSystem) X(GetSystemProperties) X(PollEvent)                        \
@@ -194,7 +176,7 @@ typedef struct {
 #undef X
     PFN_xrGetInstanceProcAddr get;
     controllers hands;
-    drawing *drawn; // the player's hands, over the screen
+    drawing *drawn;
     XrInstance instance;
     XrSystemId system;
     XrSystemProperties limits;
@@ -218,30 +200,29 @@ typedef struct {
     XrSwapchain swapchain;
     XrSwapchainImageVulkan2KHR images[16];
     uint32_t width, height;
-    bool has_image; // the swapchain holds a picture
+    bool has_image;
 
-    uint32_t refused_width, refused_height; // the last picture too large for the headset
-    int64_t empty_since;                    // when the session began; 0 once a picture came, or its lack was said
+    uint32_t refused_width, refused_height;
+    int64_t empty_since;
 
-    bool anchored, positioned; // positioned: the anchor has a real position
-    uint32_t kind;       // the setting it was reached by
-    const char *service; // what it was reached through
-    XrTime moves_at;           // when the runtime will move the space under the screen; 0: it will not
-    XrPosef anchor; // the head when the screen was placed: level, turned the way it faced
-    head_place facing; // the head now, kept only for head look
+    bool anchored, positioned;
+    uint32_t kind;
+    const char *service;
+    XrTime moves_at;
+    XrPosef anchor;
+    head_place facing;
     bool faced;
-    bool follows;       // the screen is where head look puts it
-    bool switched_on;   // head look, at the frame before
-    head_anchor placed; // the anchor again, as head look takes it
+    bool follows;
+    bool switched_on;
+    head_anchor placed;
 
-    // The world around the viewer. lens 0: the picture is on the screen.
-    PFN_xrLocateViews views; // NULL: the runtime does not say what the headset sees
-    float lens;              // the tangent of half the angle drawn, top to bottom
-    bool measured;           // what it shows is known
-    float fits;              // glasses: what fit is while the player wants it; 0: a headset
-    float fit, fit_across;   // glasses: the tangents of half the angles the picture may have, top to bottom and across; 0: a headset
-    bool painted;            // the reload's things are in the picture on show already
-    bool around;             // shown so at the frame before
+    PFN_xrLocateViews views;
+    float lens;
+    bool measured;
+    float fits;
+    float fit, fit_across;
+    bool painted;
+    bool around;
 } headset;
 
 static const char *xr_failed(const char *what, XrResult r) {
@@ -249,7 +230,6 @@ static const char *xr_failed(const char *what, XrResult r) {
     snprintf(line, sizeof line, "%.*s: XrResult %d", (int)strnlen(what, 64), what, r);
     return line;
 }
-// "CreateSession(h->instance, ...)" becomes "CreateSession".
 static const char *call_name(const char *call) {
     static _Thread_local char name[64];
     snprintf(name, sizeof name, "xr%.*s", (int)strcspn(call, "("), call);
@@ -284,7 +264,6 @@ static const char *connect_through(headset *h, PFN_xrGetInstanceProcAddr get) {
     }
     XR_FUNCTIONS(X)
 #undef X
-    // Only the world around the viewer asks for it.
     if (XR_FAILED(get(h->instance, "xrLocateViews", (PFN_xrVoidFunction *)&h->views))) h->views = NULL;
     const XrSystemGetInfo want = {.type = XR_TYPE_SYSTEM_GET_INFO, .formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
     XR(GetSystem(h->instance, &want, &h->system));
@@ -294,7 +273,7 @@ static const char *connect_through(headset *h, PFN_xrGetInstanceProcAddr get) {
     uint32_t count = 0;
     XR(EnumerateEnvironmentBlendModes(h->instance, h->system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 8, &count, modes));
     if (!count) return "the runtime offers no blend mode";
-    h->blend = modes[0]; // the runtime's own preference
+    h->blend = modes[0];
     return NULL;
 }
 
@@ -302,8 +281,6 @@ static uint32_t wanted_kind(void) {
     return atomic_load(&s.left) ? RUNTIME_ANY : host->config.get_choice(host->config.ctx, s.kind);
 }
 
-// The first runtime, of those the player's setting allows, that has a headset. With none, its service is started, unless
-// starting is NULL.
 static const char *connect_runtime(headset *h, bool *starting) {
     char folder[4096];
     snprintf(folder, sizeof folder, "%.*s", (int)host->mod_dir.len, (const char *)host->mod_dir.data);
@@ -329,7 +306,7 @@ static const char *make_device(headset *h) {
     if (loader) *(void **)&get = dlsym(loader, "vkGetInstanceProcAddr");
     if (!get) return "no Vulkan loader";
     XrGraphicsRequirementsVulkan2KHR needs = {.type = XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
-    XR(GetVulkanGraphicsRequirements2KHR(h->instance, h->system, &needs)); // must come before the session
+    XR(GetVulkanGraphicsRequirements2KHR(h->instance, h->system, &needs));
     const VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "PengVInVR",
                                    .apiVersion = VK_API_VERSION_1_1};
     const VkInstanceCreateInfo instance_info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app};
@@ -381,7 +358,6 @@ static const char *make_device(headset *h) {
     space.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     XR(CreateReferenceSpace(h->session, &space, &h->head));
 
-    // The picture is display-encoded, so an sRGB format shows it right; the runtime reads a UNORM one as linear.
     int64_t offered[64];
     XR(EnumerateSwapchainFormats(h->session, 64, &count, offered));
     static const VkFormat WANTED[] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM,
@@ -454,7 +430,6 @@ static void barrier(headset *h, VkImage image, VkImageLayout from, VkImageLayout
 static const char *show(headset *h, const picture *p) {
     const XrSystemGraphicsProperties *most = &h->limits.graphicsProperties;
     if (p->width > most->maxSwapchainImageWidth || p->height > most->maxSwapchainImageHeight) {
-        // A new session would not help: wait for another size.
         if (p->width != h->refused_width || p->height != h->refused_height)
             say(PENGVIN_LOG_ERROR, "screen: the game's %ux%u picture is larger than the headset takes (%ux%u)", p->width,
                 p->height, most->maxSwapchainImageWidth, most->maxSwapchainImageHeight);
@@ -464,7 +439,7 @@ static const char *show(headset *h, const picture *p) {
         return NULL;
     }
     const size_t bytes = (size_t)p->width * p->height * 4;
-    VK(WaitForFences(h->device, 1, &h->copied, VK_TRUE, 1000000000)); // the last copy has left the staging memory
+    VK(WaitForFences(h->device, 1, &h->copied, VK_TRUE, 1000000000));
     const char *why = make_staging(h, bytes);
     if (!why) why = make_swapchain(h, p->width, p->height);
     if (why) return why;
@@ -472,7 +447,7 @@ static const char *show(headset *h, const picture *p) {
     float mark[2];
     game_picture around;
     h->painted = head_picture_of(p->asked, &around) && paint_things(&around, p->rgba, p->width, p->height);
-    if (head_mark(p->asked, mark)) aim_draw((uint8_t *[]){p->rgba}, 1, NULL, p->width, p->height, mark); // where the game aims
+    if (head_mark(p->asked, mark)) aim_draw((uint8_t *[]){p->rgba}, 1, NULL, p->width, p->height, mark);
     if (swapped) {
         for (size_t i = 0; i < bytes; i += 4) {
             h->mapped[i] = p->rgba[i + 2];
@@ -488,7 +463,7 @@ static const char *show(headset *h, const picture *p) {
     XR(AcquireSwapchainImage(h->swapchain, NULL, &index));
     const XrSwapchainImageWaitInfo wait = {.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO, .timeout = 1000000000};
     const XrResult ready = h->xr.WaitSwapchainImage(h->swapchain, &wait);
-    if (ready != XR_SUCCESS) return xr_failed("xrWaitSwapchainImage", ready); // the session ends; an unwaited image cannot be released
+    if (ready != XR_SUCCESS) return xr_failed("xrWaitSwapchainImage", ready);
     const VkImage image = h->images[index].image;
     const VkCommandBufferBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -498,7 +473,6 @@ static const char *show(headset *h, const picture *p) {
     const VkBufferImageCopy region = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                                       .imageExtent = {p->width, p->height, 1}};
     h->vk.CmdCopyBufferToImage(h->cmd, h->staging, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-    // OpenXR takes a released colour image in this layout.
     barrier(h, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
@@ -525,7 +499,6 @@ static head_place placed(const XrPosef *p) {
     return (head_place){{p->orientation.x, p->orientation.y, p->orientation.z, p->orientation.w}, {p->position.x, p->position.y, p->position.z}};
 }
 
-// For head look: the anchor is another, and when the room has moved no place from before is one.
 static void count_placing(headset *h, bool moved) {
     h->placed.place = placed(&h->anchor);
     h->placed.number = ++s.placings;
@@ -544,7 +517,6 @@ static bool fields(headset *h, XrTime at, XrFovf fov[2]) {
     return true;
 }
 
-// Whether these are glasses, asked until it is known. Never behind WiVRn, whatever that says: it has headsets only.
 static void look_for_glasses(headset *h, XrTime at) {
     if (h->measured || (h->service && strcmp(h->service, "WiVRn") == 0)) return;
     XrFovf fov[2];
@@ -561,25 +533,21 @@ static void look_for_glasses(headset *h, XrTime at) {
         (double)(across / degree), (double)(tall / degree), (double)(2 * atanf(h->fits) / degree));
 }
 
-// The player can turn it on and off at any time.
 static void fit_or_not(headset *h) {
     if (atomic_load(&s.left)) return;
     const int wanted = head_fit_wanted();
-    if (wanted < 0) return; // the setting is not there yet: nothing is decided
+    if (wanted < 0) return;
     const float fit = wanted ? h->fits : 0;
     if (fit == h->fit) return;
     h->fit = fit;
-    h->anchored = false; // on glasses the screen is put where the eyes look, up and down too
+    h->anchored = false;
 }
 
-// How wide the screen is: as set, or on glasses as much of that as they show.
 static float fitted(const headset *h, float wide, float away) {
     if (!(h->fit > 0) || !h->height) return wide;
     return fminf(wide, 2 * fabsf(away) * fminf(h->fit * (float)h->width / (float)h->height, h->fit_across));
 }
 
-// Level and upright in front of where the head faced, whatever its tilt was. On glasses up or down as it faced: they show so little
-// that a level screen is out of sight for a head held a little low.
 static void place(headset *h, XrTime at) {
     bool moved = !h->anchored;
     if (atomic_exchange(&s.recentre, false)) h->anchored = false;
@@ -594,7 +562,6 @@ static void place(headset *h, XrTime at) {
     if (XR_FAILED(h->xr.LocateSpace(h->head, h->local, at, &head)) ||
         !(head.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
         return;
-    // Glasses that only turn have no position; a headset may find its own late, and then only that is taken.
     h->positioned = head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT;
     if (h->positioned) h->anchor.position = head.pose.position;
     if (!h->anchored) {
@@ -602,19 +569,16 @@ static void place(headset *h, XrTime at) {
         const float yaw = (float)atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
         h->anchor.orientation = (XrQuaternionf){0, sinf(yaw / 2), 0, cosf(yaw / 2)};
         if (h->fit > 0) {
-            const float up = asinf(fmaxf(-1, fminf(1, 2 * (q.w * q.x - q.y * q.z)))), most = 1.0471976f; // 60 degrees
+            const float up = asinf(fmaxf(-1, fminf(1, 2 * (q.w * q.x - q.y * q.z)))), most = 1.0471976f;
             const float half = fmaxf(-most, fminf(most, up)) / 2, sy = sinf(yaw / 2), cy = cosf(yaw / 2);
             h->anchor.orientation = (XrQuaternionf){cy * sinf(half), sy * cosf(half), -sy * sinf(half), cy * cosf(half)};
         }
         if (!h->positioned) h->anchor.position = (XrVector3f){0};
         h->anchored = true;
     }
-    // Taken from no position to one, what was in the room before is not in its place either.
     if (!was_anchored || h->positioned != was_positioned) count_placing(h, moved || h->positioned != was_positioned);
 }
 
-// Where the head will be when a picture made now can be shown at the earliest: the runtime's own time for this frame. What
-// the game and the copy add to that is not known until it is measured in the game.
 static void watch_head(headset *h, XrTime at) {
     if ((!head_wanted() && !h->faced) || !h->anchored || !h->has_image) return;
     XrSpaceLocation head = {.type = XR_TYPE_SPACE_LOCATION};
@@ -623,7 +587,7 @@ static void watch_head(headset *h, XrTime at) {
         return;
     const XrVector3f p = head.pose.position;
     const bool at_known = h->positioned && head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT &&
-                          fabsf(p.x) + fabsf(p.y) + fabsf(p.z) < 1000; // metres; false for what is no number
+                          fabsf(p.x) + fabsf(p.y) + fabsf(p.z) < 1000;
     head_place now = placed(&head.pose);
     if (!at_known) memcpy(now.at, h->faced ? h->facing.at : h->placed.place.at, sizeof now.at);
     if (!head_pose(&h->placed, &now, at_known)) return;
@@ -631,13 +595,12 @@ static void watch_head(headset *h, XrTime at) {
     h->faced = true;
 }
 
-// With head look the picture is shown where the camera that drew it was looking: head.c has written that down.
 static void follow_head(headset *h, XrCompositionLayerQuad *quad, float away) {
     head_picture(h->width, h->height);
     h->lens = 0;
     const bool wanted = head_wanted();
     if (h->switched_on && !wanted && h->follows)
-        atomic_store(&s.recentre, true); // it goes back to its place without head look, and that is to be before the eyes
+        atomic_store(&s.recentre, true);
     h->switched_on = wanted;
     if (!h->faced) return;
     head_place eye;
@@ -648,7 +611,7 @@ static void follow_head(headset *h, XrCompositionLayerQuad *quad, float away) {
         return;
     }
     h->lens = head_around();
-    if (h->lens > 0) { // the world around the viewer: at the angle it was drawn, and so far away that both eyes see one picture
+    if (h->lens > 0) {
         away = FAR_AWAY;
         quad->size.width = 2 * away * h->lens * shape;
     }
@@ -659,11 +622,10 @@ static void follow_head(headset *h, XrCompositionLayerQuad *quad, float away) {
                            {eye.at[0] + ahead[0], eye.at[1] + ahead[1], eye.at[2] + ahead[2]}};
 }
 
-// How far to a side the headset sees, so that a world around the viewer is drawn wide enough to fill it.
 static void look_around(headset *h, XrTime at) {
     if (!head_around_wanted()) return;
     XrFovf fov[2];
-    if (h->fit > 0) head_headset(0); // the glasses' own angle is no view to play with: the game keeps its own, shown smaller
+    if (h->fit > 0) head_headset(0);
     else if (fields(h, at, fov)) {
         float across = 0;
         for (int i = 0; i < 2; i++) across = fmaxf(across, fmaxf(tanf(fabsf(fov[i].angleLeft)), tanf(fabsf(fov[i].angleRight))));
@@ -679,12 +641,11 @@ static draw_ground ground(const headset *h) {
 static const char *frame(headset *h, picture *latest) {
     XrFrameState state = {.type = XR_TYPE_FRAME_STATE};
     XR(WaitFrame(h->session, NULL, &state));
-    if (atomic_load(&s.left)) for (;;) pause(); // PengVIn never unloads the module, so this harms nobody
+    if (atomic_load(&s.left)) for (;;) pause();
     XR(BeginFrame(h->session, NULL));
     atomic_store(&s.wanted, state.shouldRender);
     const char *why = NULL;
     if (state.shouldRender) {
-        // Starts the chain when nothing ticks, and again when an answer was lost.
         if (atomic_load(&s.asked) == atomic_load(&s.answered) || now_ns() - atomic_load(&s.asked_at) >= LOST_NS) ask();
         look_for_glasses(h, state.predictedDisplayTime);
         fit_or_not(h);
@@ -699,7 +660,6 @@ static const char *frame(headset *h, picture *latest) {
         h->empty_since = 0;
     }
     XrCompositionLayerQuad quad = {.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .space = h->local};
-    // Quads and never a projection layer: beside other layers, WiVRn cuts everything to the angles of the first of those.
     const XrCompositionLayerBaseHeader *layers[3] = {(const XrCompositionLayerBaseHeader *)&quad};
     const bool visible = !why && state.shouldRender && h->anchored && h->has_image;
     if (visible) {
@@ -710,7 +670,7 @@ static const char *frame(headset *h, picture *latest) {
         quad.pose = h->anchor;
         quad.pose.position.x -= away * 2 * q.w * q.y;
         quad.pose.position.z -= away * (1 - 2 * q.y * q.y);
-        if (h->fit > 0) { // it may be up or down
+        if (h->fit > 0) {
             float ahead[3];
             view_rotate((const float[4]){q.x, q.y, q.z, q.w}, (const float[3]){0, 0, -away}, ahead);
             quad.pose.position = (XrVector3f){h->anchor.position.x + ahead[0], h->anchor.position.y + ahead[1], h->anchor.position.z + ahead[2]};
@@ -733,9 +693,9 @@ static const char *frame(headset *h, picture *latest) {
                           .environmentBlendMode = h->blend, .layerCount = visible + (hands ? 2 : 0), .layers = visible ? layers : NULL};
     XrResult ended = h->xr.EndFrame(h->session, &end);
     if (XR_FAILED(ended) && hands && draw_refused(h->drawn, ended)) {
-        end.layerCount = 1; // the screen alone
+        end.layerCount = 1;
         ended = h->xr.EndFrame(h->session, &end);
-        if (ended == XR_ERROR_CALL_ORDER_INVALID) ended = XR_SUCCESS; // to this runtime the refused call ended the frame
+        if (ended == XR_ERROR_CALL_ORDER_INVALID) ended = XR_SUCCESS;
     }
     if (XR_FAILED(ended)) return xr_failed("xrEndFrame", ended);
     controllers_frame(&h->hands, h->get, h->instance, h->session, h->head, h->local, state.predictedDisplayTime);
@@ -752,7 +712,6 @@ static void send_sound(const headset *h, bool on) {
     runtime_sound(h->service, folder, on);
 }
 
-// Until the session ends. NULL: ended in order.
 static const char *run_session(headset *h, picture *latest) {
     bool running = false, sounds = false;
     int64_t leave_by = 0;
@@ -808,7 +767,7 @@ static void disconnect(headset *h) {
     if (h->device && h->vk.DeviceWaitIdle) h->vk.DeviceWaitIdle(h->device);
     const draw_ground g = ground(h);
     draw_drop(&h->drawn, &g);
-    if (h->session) h->xr.DestroySession(h->session); // its spaces and swapchain go with it
+    if (h->session) h->xr.DestroySession(h->session);
     if (h->device && h->vk.DestroyDevice) {
         h->vk.DestroyBuffer(h->device, h->staging, NULL);
         h->vk.FreeMemory(h->device, h->staging_memory, NULL);
@@ -824,10 +783,10 @@ static void *work(void *unused) {
     (void)unused;
     picture latest = {0};
     char said[128] = "";
-    int64_t starts_until = 0; // a service was started and has this long to come up
-    unsigned starts = 0;      // since the last connection
+    int64_t starts_until = 0;
+    unsigned starts = 0;
     for (;;) {
-        bool other = false; // the player chose another headset: go to it at once
+        bool other = false;
         if (!leaving()) {
             headset h = {0};
             bool starting = false;
@@ -848,7 +807,6 @@ static void *work(void *unused) {
                 why = run_session(&h, &latest);
                 other = h.kind != wanted_kind();
             }
-            // The same reason every RETRY_SECONDS is said once.
             if (why && (connected || !patient) && strncmp(said, why, sizeof said - 1) != 0) {
                 snprintf(said, sizeof said, "%s", why);
                 say(connected ? PENGVIN_LOG_ERROR : starts == 1 && starting ? PENGVIN_LOG_INFO : PENGVIN_LOG_WARN, "screen: %s", why);
@@ -869,8 +827,6 @@ static void *work(void *unused) {
     free(latest.rgba);
     return NULL;
 }
-
-// ---- Settings, start and stop
 
 void screen_recentre(void) {
     atomic_store(&s.recentre, true);
@@ -935,7 +891,7 @@ void screen_stop(const struct timespec *until) {
     shortly.tv_nsec += 100000000;
     shortly.tv_sec += shortly.tv_nsec / 1000000000;
     shortly.tv_nsec %= 1000000000;
-    const bool waiting = atomic_load(&s.waiting); // there is no session to end
+    const bool waiting = atomic_load(&s.waiting);
     if (pthread_clockjoin_np(s.thread, NULL, CLOCK_MONOTONIC, waiting ? &shortly : until) != 0) {
         atomic_store(&s.wanted, false);
         atomic_store(&s.left, true);

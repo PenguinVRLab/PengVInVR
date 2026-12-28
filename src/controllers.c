@@ -1,8 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The controllers as OpenXR actions: where each hand is, everything on it that can be pressed, and its vibration. They
-// are set up the first time the reload by hand or playing with them wants it, never before: a session takes one set of
-// actions for its whole life, so all of them are in it from then on. What nobody wants is not read.
 
 #define _GNU_SOURCE
 #include "controllers.h"
@@ -14,25 +11,25 @@
 #include <string.h>
 #include <time.h>
 
-#define TRIES 5         // for the set-up, this many frames apart
+#define TRIES 5
 #ifndef TRY_FRAMES
 #define TRY_FRAMES 90
 #endif
-#define FAULTS 100      // frames in a row that fail before the hands are given up
-#define UNSEEN_NS 1000000000 // a hand the cameras lost is still where its motion sensors say, for this long
-#define QUIET_NS 250000000 // what the hands did longer ago than this says nothing of now, and what they pressed is let go
-#define BLINK_NS (90000000) // so long a hand may be silent in between, or a call fail, and still press
+#define FAULTS 100
+#define UNSEEN_NS 1000000000
+#define QUIET_NS 250000000
+#define BLINK_NS (90000000)
 
 static struct {
     atomic_bool wanted, play, aim, own;
-    _Atomic uint32_t buzz[2]; // strength in thousandths << 16 | milliseconds
-    _Atomic uint32_t rumble;  // the game's, in thousandths: left << 16 | right
-    pthread_mutex_t lock;     // newest, pressed, when
+    _Atomic uint32_t buzz[2];
+    _Atomic uint32_t rumble;
+    pthread_mutex_t lock;
     reload_view newest;
     play_view pressed;
     int64_t when;
-    uint32_t presses[2][PRESS_KINDS]; // the headset's thread only; goes on over its sessions, or a new press would pass for an old one
-    pthread_mutex_t settling; // settled
+    uint32_t presses[2][PRESS_KINDS];
+    pthread_mutex_t settling;
     struct { uint32_t n; press_owner owner; } settled[2][PRESS_KINDS];
 } s = {.lock = PTHREAD_MUTEX_INITIALIZER, .settling = PTHREAD_MUTEX_INITIALIZER};
 
@@ -42,16 +39,14 @@ static int64_t now_ns(void) {
     return t.tv_sec * 1000000000ll + t.tv_nsec;
 }
 
-// ---- The game's thread
-
 void controllers_want(bool on) { atomic_store(&s.wanted, on); }
 void controllers_aim(bool on) { atomic_store(&s.aim, on); }
 void controllers_own(bool on) { atomic_store(&s.own, on); }
 
-static play_view with; // what was pressed in the view that controllers_see gave
+static play_view with;
 
 void controllers_see(reload_view *view) {
-    static reload_view last; // the headset's thread is at it right now: what it said a moment ago will do
+    static reload_view last;
     static int64_t when;
     if (pthread_mutex_trylock(&s.lock) == 0) {
         last = s.newest;
@@ -70,8 +65,6 @@ bool controllers_seen(play_view *view) {
 void controllers_buzz(int hand, float strength, uint32_t ms) {
     atomic_store(&s.buzz[hand], (uint32_t)(strength * 1000) << 16 | ms);
 }
-
-// ---- Any thread
 
 void controllers_play(bool on) { atomic_store(&s.play, on); }
 bool controllers_wanted(void) { return atomic_load(&s.wanted); }
@@ -92,8 +85,8 @@ void controllers_rumble(float left, float right) {
 
 press_owner controllers_settle(int hand, press_kind kind, uint32_t n, press_owner wish) {
     pthread_mutex_lock(&s.settling);
-    press_owner owner = PRESS_GAME; // an older press: the hand has let go of it since, and nobody took it
-    if ((int32_t)(n - s.settled[hand][kind].n) > 0) { // a new one
+    press_owner owner = PRESS_GAME;
+    if ((int32_t)(n - s.settled[hand][kind].n) > 0) {
         owner = wish;
         if (wish != PRESS_OPEN) s.settled[hand][kind].n = n, s.settled[hand][kind].owner = wish;
     } else if (n == s.settled[hand][kind].n) {
@@ -102,8 +95,6 @@ press_owner controllers_settle(int hand, press_kind kind, uint32_t n, press_owne
     pthread_mutex_unlock(&s.settling);
     return owner;
 }
-
-// ---- The headset's thread
 
 static const char *failed(const char *what, XrResult r) {
     static _Thread_local char line[96];
@@ -122,15 +113,12 @@ static const char *make_action(controllers *c, XrAction *made, XrActionType type
     return NULL;
 }
 
-// What a controller calls its parts; NULL: it has none. The Index has no menu button, and its grip is felt from the
-// lightest touch: a hand that only holds the controller has it closed, so for playing the force is what counts.
 static const struct { const char *profile, *squeeze, *trigger, *button[2], *upper[2], *menu, *firm; bool stick; } KINDS[] = {
     {"/interaction_profiles/khr/simple_controller", NULL, "select/click", {"menu/click", "menu/click"}, {NULL, NULL}, NULL, NULL, false},
     {"/interaction_profiles/oculus/touch_controller", "squeeze/value", "trigger/value", {"x/click", "a/click"}, {"y/click", "b/click"}, "menu/click", NULL, true},
     {"/interaction_profiles/valve/index_controller", "squeeze/value", "trigger/value", {"a/click", "a/click"}, {"b/click", "b/click"}, "trackpad/force", "squeeze/force", true},
 };
 
-// Taken up again where it failed: a set is attached to a session once, and never changed after.
 static const char *start(controllers *c, PFN_xrGetInstanceProcAddr get, XrInstance instance, XrSession session) {
 #define X(name)                                                                                                         \
     if (XR_FAILED(get(instance, "xr" #name, (PFN_xrVoidFunction *)&c->name)) || !c->name) return "the runtime lacks xr" #name;
@@ -156,7 +144,7 @@ static const char *start(controllers *c, PFN_xrGetInstanceProcAddr get, XrInstan
 
     XrResult last = XR_SUCCESS;
     int known = 0;
-    bool fewer = false; // a runtime that refuses a part refuses them all: then what the reload needs, by itself
+    bool fewer = false;
     for (size_t k = 0; k < sizeof KINDS / sizeof *KINDS && !c->attached; k++) {
         XrActionSuggestedBinding use[24];
         uint32_t count = 0;
@@ -179,11 +167,11 @@ static const char *start(controllers *c, PFN_xrGetInstanceProcAddr get, XrInstan
         XrInteractionProfileSuggestedBinding all = {.type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
                                                     .countSuggestedBindings = count, .suggestedBindings = use};
         XR(StringToPath, instance, KINDS[k].profile, &all.interactionProfile);
-        const XrResult r = c->SuggestInteractionProfileBindings(instance, &all); // a runtime may not know a controller
+        const XrResult r = c->SuggestInteractionProfileBindings(instance, &all);
         if (XR_FAILED(r)) last = r;
         else known++;
         fewer = XR_FAILED(r) && KINDS[k].stick && !fewer;
-        k -= fewer; // the same one once more
+        k -= fewer;
     }
     if (!known && !c->attached) return failed("xrSuggestInteractionProfileBindings", last);
     const XrSessionActionSetsAttachInfo attach = {.type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, .countActionSets = 1,
@@ -198,7 +186,6 @@ static const char *start(controllers *c, PFN_xrGetInstanceProcAddr get, XrInstan
     return NULL;
 }
 
-// Where a space is. Known: its place and its way are valid; tracked: the headset sees it, rather than its own sensors.
 static const char *locate(controllers *c, XrSpace space, XrSpace room, XrTime at, bool *known, bool *tracked, vec *where, turn *way) {
     XrSpaceLocation l = {.type = XR_TYPE_SPACE_LOCATION};
     XR(LocateSpace, space, room, at, &l);
@@ -210,7 +197,6 @@ static const char *locate(controllers *c, XrSpace space, XrSpace room, XrTime at
     return NULL;
 }
 
-// The cameras lose a hand at the hip, but its motion sensors do not: for a while that position will do. Later it is a guess.
 static const char *locate_hand(controllers *c, int i, XrSpace room, XrTime at, reload_hand *hand) {
     bool known, tracked;
     const char *why = locate(c, c->space[i], room, at, &known, &tracked, &hand->at, &hand->way);
@@ -220,7 +206,6 @@ static const char *locate_hand(controllers *c, int i, XrSpace room, XrTime at, r
     return NULL;
 }
 
-// Between `least` and 1; what is not a number is nothing.
 static float within(float least, float v) {
     return v > least ? v < 1 ? v : 1 : v == v ? least : 0;
 }
@@ -243,14 +228,12 @@ static const char *read_button(controllers *c, XrSession session, int i, XrActio
     return NULL;
 }
 
-// The two face buttons as one hand means them: together they are a press of their own, and no thumb gets to both at once. So
-// each is told only when the other has not come for a moment, or when it is let go of.
 #define PAIR_NS 50000000
 static void faces(controller_faces *f, bool lower, bool upper, int64_t now, play_hand *p) {
     const bool is[2] = {lower, upper};
     for (int k = 0; k < 2; k++)
         if (is[k] && !f->since[k]) f->since[k] = now, f->out[k] = false;
-    if (!f->seen && !f->paired) f->out[0] = is[0], f->out[1] = is[1]; // held already when the hand comes: nobody presses them now, so nothing waits
+    if (!f->seen && !f->paired) f->out[0] = is[0], f->out[1] = is[1];
     f->seen = true;
     if (is[0] && is[1] && !f->paired && !f->out[0] && !f->out[1]) f->paired = true, f->over = false, f->pair_until = now + PAIR_NS;
     if (!(is[0] && is[1])) f->over = true;
@@ -267,7 +250,6 @@ static void faces(controller_faces *f, bool lower, bool upper, int64_t now, play
     p->pair = (f->paired && !f->over) || now < f->pair_until;
 }
 
-// The rest of a hand, for playing with it. On an Index the reload then takes the force of the grip too.
 static const char *watch_play(controllers *c, XrSession session, int i, reload_hand *hand, bool grip, bool trigger, float pull, bool lower,
                               play_hand *p) {
     bool firm, x, y, upper, stick, menu, high = false;
@@ -284,10 +266,10 @@ static const char *watch_play(controllers *c, XrSession session, int i, reload_h
     p->bare = !grip;
     p->trigger = pull;
     const play_hand *was = &c->was[i];
-    if (!p->awake) return c->faces[i].seen = false, NULL; // a gap: what was pressed before it is held on to
+    if (!p->awake) return c->faces[i].seen = false, NULL;
     if (upper) faces(&c->faces[i], hand->button, high, now_ns(), p), hand->button = p->lower;
-    else p->lower = hand->button; // no second button to wait for
-    p->closed = hand->squeeze > (was->closed ? 0.4f : 0.7f); // the reload's own two marks, so that both see one press
+    else p->lower = hand->button;
+    p->closed = hand->squeeze > (was->closed ? 0.4f : 0.7f);
     s.presses[i][PRESS_CLOSED] += p->closed && !was->closed;
     s.presses[i][PRESS_LOWER] += p->lower && !was->lower;
     return NULL;
@@ -299,7 +281,7 @@ static bool shake(controllers *c, XrSession session, int i, float strength, int6
                                    .amplitude = strength};
     const XrResult shook = c->ApplyHapticFeedback(session, &which, (const XrHapticBaseHeader *)&how);
     if (XR_FAILED(shook) && !c->numb) say(PENGVIN_LOG_WARN, "controllers: %s; the reload goes on", failed("xrApplyHapticFeedback", shook));
-    c->numb = XR_FAILED(shook); // a hand that cannot shake still reloads
+    c->numb = XR_FAILED(shook);
     return !c->numb;
 }
 
@@ -307,7 +289,7 @@ static const char *watch(controllers *c, XrSession session, XrSpace head, XrSpac
     const bool play = atomic_load(&s.play);
     const XrActiveActionSet active = {.actionSet = c->set};
     const XrActionsSyncInfo sync = {.type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active};
-    XR(SyncActions, session, &sync); // out of focus is a success, with every action inactive
+    XR(SyncActions, session, &sync);
     bool tracked;
     const char *why = locate(c, head, room, at, &v->head_known, &tracked, &v->head, &v->head_way);
     for (int i = 0; i < 2 && !why; i++) {
@@ -333,7 +315,7 @@ static const char *watch(controllers *c, XrSession session, XrSpace head, XrSpac
         if (!why && play) why = watch_play(c, session, i, hand, squeeze.isActive, trigger.isActive, pull, button.isActive, &pressed->hand[i]);
 
         const bool awake = pose.isActive || squeeze.isActive || trigger.isActive || button.isActive;
-        const uint32_t buzz = atomic_exchange(&s.buzz[i], 0); // one for a hand that is away is gone, not kept for its return
+        const uint32_t buzz = atomic_exchange(&s.buzz[i], 0);
         if (!awake) continue;
         const int64_t now = now_ns();
         if (buzz) {
@@ -343,7 +325,7 @@ static const char *watch(controllers *c, XrSession session, XrSpace head, XrSpac
         }
         const uint32_t both = atomic_load(&s.rumble), level = i ? both & 0xFFFF : both >> 16;
         if (!play || !level || now < c->busy[i] || now - c->shook[i] < 50000000) continue;
-        c->shook[i] = now; // a little longer than until the next one: it ends by itself when the game or this thread stops
+        c->shook[i] = now;
         shake(c, session, i, (float)level / 1000, 100000000);
     }
     return why;

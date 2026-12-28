@@ -1,10 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Punches: on foot, in first person and with empty hands, a closed fist that moves fast and
-// reaches a person is a hit. Then one of two things: the game's own punch, by its button on our gamepad, so that the game does with
-// it whatever it does; or the fist itself does the harm. What becomes of that person is in struck.c. Off, or with something in the hands, the game is asked nothing.
-//
-// All of it is on the game's script thread. Where the fists are in the world comes from own_hands.c.
 #define _GNU_SOURCE
 #include "controllers.h"
 #include "module.h"
@@ -13,34 +8,32 @@
 #include "play.h"
 #include "view.h"
 
+#define TITLE_TIMESTAMP 1794606036u
 
-#define TITLE_TIMESTAMP 1794606036u // 1.0.2.1
+#define GET_PED_NEARBY_PEDS 0x8173B594DC070A03u
+#define GET_PED_BONE_INDEX 0x41A551CEC0BD72F7u
+#define HEAD_BONE 0x34C53E77u
+#define CHEST_BONE 0x2B3FA955u
 
-// Names, numbers and arguments; more of them in people.h.
-#define GET_PED_NEARBY_PEDS 0x8173B594DC070A03u // (person, where to, -1): the first cell there is the address of a list
-#define GET_PED_BONE_INDEX 0x41A551CEC0BD72F7u // (person, the bone's name) index, below 0 for none
-#define HEAD_BONE 0x34C53E77u  // skel_head
-#define CHEST_BONE 0x2B3FA955u // skel_spine3
-
-#define ASK_SECONDS 0.1f    // between questions about the player
-#define PEOPLE_SECONDS 0.3f // and about who is near, while a hand is a fist
-#define LISTED 24           // of the game's list so many are looked at,
-#define AT_ONCE 3           // so many in one frame,
-#define NEAR 3              // and so many are kept, the nearest,
-#define WITHIN 2.2f         // and none further from the player's middle than this
+#define ASK_SECONDS 0.1f
+#define PEOPLE_SECONDS 0.3f
+#define LISTED 24
+#define AT_ONCE 3
+#define NEAR 3
+#define WITHIN 2.2f
 #define LIST_MOST 512u
 
-#define FIST 0.6f          // a grip closed so far is a fist
-#define READY_SPEED 0.7f   // metres a second in the room: slower than this a fist rests
-#define NO_HAND_SPEED 14.0f // from one frame to the next: the room was turned, or the headset found the hand somewhere else
-#define SPEED_SECONDS 0.05f // the speed is that over at least so long
-#define KNUCKLES 0.05f     // from the middle of the grip to the front of the fist
-#define HEAD_ROUND 0.20f   // from the middle of the head to that front
-#define BODY_ROUND 0.26f   // the same from the middle of the body,
-#define BODY_LONG 0.35f    // which goes on so far below the chest
-#define AGAIN 0.25f        // seconds until the same fist can hit again, and not before
-#define DRAWN_BACK 0.12f   // it was drawn back so far toward the player, metres,
-#define RESTED 0.15f       // or was slow for so long, seconds
+#define FIST 0.6f
+#define READY_SPEED 0.7f
+#define NO_HAND_SPEED 14.0f
+#define SPEED_SECONDS 0.05f
+#define KNUCKLES 0.05f
+#define HEAD_ROUND 0.20f
+#define BODY_ROUND 0.26f
+#define BODY_LONG 0.35f
+#define AGAIN 0.25f
+#define DRAWN_BACK 0.12f
+#define RESTED 0.15f
 #define PAST 8
 
 enum { NO_PUNCH, GAMES_PUNCH, OWN_FORCE, CHOICES };
@@ -50,21 +43,20 @@ static struct {
     pengvin_config_id_t which;
     double time;
     bool may, empty, told_first, told_pad, told_blind;
-    float asked, listed; // seconds since
+    float asked, listed;
     person near[NEAR];
     int people;
     struct {
-        struct { double when; vec at; } past[PAST]; // in the room
+        struct { double when; vec at; } past[PAST];
         int n;
-        bool spent; // it has hit, and was neither drawn back nor at rest since
+        bool spent;
         double hit;
-        float far, slow; // how far from the head it hit, over the ground; seconds it has been slow
+        float far, slow;
     } fist[2];
 } f;
 
 static bool read_at(uintptr_t at, void *to, size_t n) { return at >= 0x10000 && host->memory.read(at, (uint8_t *)to, n); }
 
-// The people around the player, the nearest first: a list from the game, looked through a few at a time.
 static struct { uint64_t me[2], id[LISTED][2]; float here[3], away[NEAR]; int count, next; person found[NEAR]; int people; } list;
 
 static void list_people(void) {
@@ -98,12 +90,11 @@ static void look_at_some(void) {
             if (i < NEAR) list.found[i] = list.found[i - 1], list.away[i] = list.away[i - 1];
         if (i < NEAR) list.found[i] = p, list.away[i] = far;
     }
-    if (list.next < list.count && f.people) return; // until this list is through, those of the last one stay
+    if (list.next < list.count && f.people) return;
     memcpy(f.near, list.found, sizeof f.near);
     f.people = list.people;
 }
 
-// Head and chest, or where they are of somebody who stands, when the game does not say.
 static bool body_of(const person *p, float head[3], float chest[3]) {
     float at[3];
     if (!is(DOES_ENTITY_EXIST, p->id) || !place(GET_ENTITY_COORDS, p->id, 0, at)) return false;
@@ -125,12 +116,10 @@ static float from_line(const float p[3], const float a[3], const float b[3]) {
     return apart(p, q);
 }
 
-// Whether a fist that went from one place to another met this person: 0 no, 1 the body, 2 the head. It has to come nearer: one
-// that is drawn back is no punch.
 static int meets(const float start[3], const float end[3], const person *p) {
     float head[3], chest[3], belly[3], from[3], to[3];
     if (!body_of(p, head, chest)) return 0;
-    for (int i = 0; i < 3; i++) { // the fist may be counted from a sector's corner
+    for (int i = 0; i < 3; i++) {
         const float sectors = i < 2 ? 32 * roundf((head[i] - end[i]) / 32) : 0;
         from[i] = start[i] + sectors, to[i] = end[i] + sectors;
     }
@@ -157,7 +146,6 @@ static void hit(const person *p, const blow *b) {
     toast("Punches: turn on \"Play with VR controllers\", or let your fists do the harm themselves.", 6000);
 }
 
-// How fast the hand moves in the room, so that a walk or a turn with the stick is no punch.
 static float speed_of(int side, vec at) {
     const int n = f.fist[side].n;
     float speed = 0;
@@ -206,7 +194,7 @@ void fists_tick(double dt, bool player_ready) {
     }
     const bool closed[2] = {v.hand[LEFT].held && v.hand[LEFT].squeeze >= FIST, v.hand[RIGHT].held && v.hand[RIGHT].squeeze >= FIST};
     if ((closed[LEFT] || closed[RIGHT]) && f.listed >= PEOPLE_SECONDS) {
-        if (!f.told_first) say(PENGVIN_LOG_INFO, "fists: asking the game who is near"); // before the first unproven call
+        if (!f.told_first) say(PENGVIN_LOG_INFO, "fists: asking the game who is near");
         f.told_first = true, f.listed = 0;
         list_people();
     }
@@ -226,7 +214,7 @@ void fists_tick(double dt, bool player_ready) {
         f.fist[side].slow = speed < READY_SPEED ? f.fist[side].slow + passed : 0;
         if ((f.fist[side].slow >= RESTED || far < f.fist[side].far - DRAWN_BACK)) f.fist[side].spent = false;
         if (!closed[side] || !(speed >= PUNCH_SPEED) || !f.people) continue;
-        if (out < -0.3f * moved) continue; // on its way back
+        if (out < -0.3f * moved) continue;
         if ((f.fist[side].spent || f.time - f.fist[side].hit < (double)AGAIN)) continue;
         float from[3], to[3], knuckles[3];
         const float way[4] = {hand->way.x, hand->way.y, hand->way.z, hand->way.w};
@@ -239,7 +227,7 @@ void fists_tick(double dt, bool player_ready) {
             const int where = meets(from, to, &f.near[i]);
             if (!where) continue;
             f.fist[side].spent = true, f.fist[side].hit = f.time, f.fist[side].far = far;
-            if (is(IS_ENTITY_DEAD, f.near[i].id)) break; // since the list was made
+            if (is(IS_ENTITY_DEAD, f.near[i].id)) break;
             blow b = {.side = side, .head = where == 2, .own = which == OWN_FORCE, .speed = speed, .way = {to[0] - from[0], to[1] - from[1]}};
             const float over = hypotf(b.way[0], b.way[1]);
             b.way[0] = over > 1e-4f ? b.way[0] / over : 0, b.way[1] = over > 1e-4f ? b.way[1] / over : 0;
@@ -250,7 +238,7 @@ void fists_tick(double dt, bool player_ready) {
 }
 
 void fists_start(void) {
-    if (host->title_timestamp != TITLE_TIMESTAMP) return; // the names of its functions are this version's
+    if (host->title_timestamp != TITLE_TIMESTAMP) return;
     const pengvin_config_api_t *c = &host->config;
     const pengvin_utf8_t which[CHOICES] = {text("Off"), text("The game's own punch"), text("Your fist does the harm")};
     f.which = c->register_choice(c->ctx, text("fists"), text("Punches"),

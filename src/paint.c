@@ -1,11 +1,5 @@
 // Copyright 2026, Patrick Carey
 // SPDX-License-Identifier: GPL-3.0-or-later
-// In first person both eyes get one picture, the game's, and what belongs to the hands in it can only be right in it: drawn for that
-// picture's moment, from its place, and shown for exactly as long as it is. So it is painted into it, the way the crosshair is,
-// before the headset gets it. A layer of its own would go another way to the eyes than the picture does, and need not
-// stay in step with it.
-//
-// The same light, see-through order and depth as shaders/hands.frag and draw.c have, with four samples a pixel.
 #define _GNU_SOURCE
 #include "paint.h"
 #include "controllers.h"
@@ -19,24 +13,24 @@
 #include <string.h>
 #include <time.h>
 
-#define NEAR 0.03f  // metres
-#define BAND 32     // rows at a time: so much is kept of what is under way
+#define NEAR 0.03f
+#define BAND 32
 #define SAMPLES 4
-#define FRONT 1000.0f // nearer than all that is not in front
+#define FRONT 1000.0f
 #define WIDEST 8192u
 
 static const float ACROSS[SAMPLES] = {0.375f, 0.875f, 0.125f, 0.625f}, DOWN[SAMPLES] = {0.125f, 0.375f, 0.625f, 0.875f};
 
 typedef float v4 __attribute__((vector_size(16)));
 typedef int i4 __attribute__((vector_size(16)));
-typedef struct { float x, y, near; v4 light; } corner; // of the picture, in pixels; near: 1 over the distance; light: times near
+typedef struct { float x, y, near; v4 light; } corner;
 typedef struct { corner c[3]; int part; float top, bottom; } face;
 
 static struct {
     face *faces;
     int count, room;
-    v4 *near, *light; // of the band's pixels: one for the four samples; one for each of them, multiplied by its alpha
-    uint8_t *touched; // the pixels that hold anything
+    v4 *near, *light;
+    uint8_t *touched;
     uint32_t wide;
     bool tables;
     float linear[256];
@@ -67,11 +61,8 @@ static bool ready(uint32_t width) {
     return p.faces && p.wide >= width;
 }
 
-// ---- From the room to the picture
+typedef struct { float at[3]; v4 light; } point;
 
-typedef struct { float at[3]; v4 light; } point; // at: from the eye, x right, y up, z back
-
-// shaders/hands.frag, but once for a corner: between those the light hardly bends.
 static v4 shade(const hk_vertex *v, const float eye[3], const scene_part *part) {
     float to_eye[3], n[3], far = 0, long2 = 0, facing = 0;
     for (int i = 0; i < 3; i++) to_eye[i] = eye[i] - v->p[i], far += to_eye[i] * to_eye[i], long2 += v->n[i] * v->n[i];
@@ -86,7 +77,7 @@ static v4 shade(const hk_vertex *v, const float eye[3], const scene_part *part) 
     return out;
 }
 
-static point halfway(const point *a, const point *b) { // where the edge goes through the near plane
+static point halfway(const point *a, const point *b) {
     const float t = (-NEAR - a->at[2]) / (b->at[2] - a->at[2]);
     point c = {.light = a->light + t * (b->light - a->light)};
     for (int i = 0; i < 3; i++) c.at[i] = a->at[i] + t * (b->at[i] - a->at[i]);
@@ -108,7 +99,7 @@ static void add_face(const point *a, const point *b, const point *c, int part, b
         f->top = fminf(f->top, to->y), f->bottom = fmaxf(f->bottom, to->y), left = fminf(left, to->x), right = fmaxf(right, to->x);
     }
     if (!(f->bottom > 0 && f->top < height && right > 0 && left < width)) return;
-    const corner *q = f->c; // all but the words are closed bodies: the far side of one is behind its near side
+    const corner *q = f->c;
     if (flat || (q[1].x - q[0].x) * (q[2].y - q[0].y) - (q[2].x - q[0].x) * (q[1].y - q[0].y) < 0) p.count++;
 }
 
@@ -130,16 +121,13 @@ static void project(const scene *s, const hk_pose *eye, float tangent, float wid
                 const point *a = &in[k], *b = &in[(k + 1) % 3];
                 const bool seen = a->at[2] < -NEAR;
                 if (seen) out[kept++] = *a;
-                if (seen != (b->at[2] < -NEAR)) out[kept++] = seen ? halfway(a, b) : halfway(b, a); // one edge, one place, whoever asks
+                if (seen != (b->at[2] < -NEAR)) out[kept++] = seen ? halfway(a, b) : halfway(b, a);
             }
             for (int k = 2; k < kept; k++) add_face(&out[0], &out[k - 1], &out[k], n, part->front, by, width, height);
         }
     }
 }
 
-// ---- One face
-
-// Where a line across the picture enters and leaves. Two faces that share an edge get the same number for it.
 static bool across(const face *f, float y, float *from, float *to) {
     *from = INFINITY, *to = -INFINITY;
     for (int i = 0; i < 3; i++) {
@@ -159,7 +147,6 @@ static void fill(const face *f, const scene_part *part, bool depth_only, int fir
     const corner *a = &f->c[0], *b = &f->c[1], *c = &f->c[2];
     const float bx = b->x - a->x, by = b->y - a->y, cx = c->x - a->x, cy = c->y - a->y, area = bx * cy - cx * by;
     if (!(fabsf(area) > 1e-9f)) return;
-    // What is even over the picture: a value at `a`, and how much more it is a pixel further to the right and further down.
     const float n_x = ((b->near - a->near) * cy - (c->near - a->near) * by) / area, n_y = ((c->near - a->near) * bx - (b->near - a->near) * cx) / area;
     const v4 l_x = ((b->light - a->light) * cy - (c->light - a->light) * by) / area, l_y = ((c->light - a->light) * bx - (b->light - a->light) * cx) / area;
     const float bias = part->front ? FRONT : 0, through = 1 - part->alpha;
@@ -186,7 +173,7 @@ static void fill(const face *f, const scene_part *part, bool depth_only, int fir
             if (!which) continue;
             *near = (v4)((hits & (i4)n) | (~hits & (i4)*near));
             if (depth_only) continue;
-            const int one = __builtin_ctz((unsigned)which); // the light of a pixel is that of its first sample in here
+            const int one = __builtin_ctz((unsigned)which);
             v4 lit = (a->light + ((float)x + ACROSS[one] - a->x) * l_x + ((float)y + DOWN[one] - a->y) * l_y) / (n[one] - bias);
             lit = __builtin_ia32_minps(__builtin_ia32_maxps(lit, (v4){0}), most_light);
             for (int k = 0; k < SAMPLES; k++) if (which >> k & 1) light[k] = lit + light[k] * through;
@@ -202,9 +189,9 @@ void paint_scene(const scene *s, const hk_pose *eye, float tangent, uint8_t *rgb
     const int end = within(ceilf(bottom), height);
     for (int first = within(top, height); first < end; first += BAND) {
         const int last = first + BAND < end ? first + BAND : end;
-        memset(p.touched, 0, (size_t)(last - first) * width); // most of the picture has nothing of this in it
+        memset(p.touched, 0, (size_t)(last - first) * width);
         int i = 0;
-        for (int n = 0; n < s->count; n++) { // in their order. What is see-through leaves its nearest surface first, and is seen through once
+        for (int n = 0; n < s->count; n++) {
             const scene_part *part = &s->parts[n];
             int next = i;
             while (next < p.count && p.faces[next].part == n) next++;
@@ -226,16 +213,12 @@ void paint_scene(const scene *s, const hk_pose *eye, float tangent, uint8_t *rgb
     }
 }
 
-// ---- What there is to show
-
 static int64_t now_ns(void) {
     struct timespec t = {0};
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000000000ll + t.tv_nsec;
 }
 
-// For whoever looks for a fault: where the module's folder has one named `pictures`, a reload leaves there what the headset was given,
-// at half the size. They show the game, and stay on this machine. Nothing makes that folder.
 #define KEPT_MOST 60
 #define KEPT_EVERY 700000000
 static void keep(const hands_reload_state *r, const uint8_t *rgba, uint32_t width, uint32_t height, int64_t now) {
@@ -263,7 +246,7 @@ bool paint_things(const game_picture *g, uint8_t *rgba, uint32_t width, uint32_t
     static hands_reload_state reload;
     static hand_shape shape[2];
     const hands_show show = hands_wanted();
-    if ((show != SHOW_RELOAD && show != SHOW_WORDS)) return false; // drawn hands are more than belongs in this picture
+    if ((show != SHOW_RELOAD && show != SHOW_WORDS)) return false;
     if (!all.vertices) all.vertices = malloc(SCENE_VERTICES * sizeof *all.vertices);
     if (!all.indices) all.indices = malloc(SCENE_INDICES * sizeof *all.indices);
     if (!all.vertices || !all.indices) return false;
@@ -275,11 +258,11 @@ bool paint_things(const game_picture *g, uint8_t *rgba, uint32_t width, uint32_t
     for (int i = 0; i < 2; i++) {
         const float *h = g->hand[i];
         const reload_hand *now = &view.hand[i];
-        if (g->which >> i & 1) { // where the character's hand is in this picture
+        if (g->which >> i & 1) {
             m.hand[i] = (hk_pose){{h[3], h[4], h[5], h[6]}, {g->eye[0] + h[0], g->eye[1] + h[1], g->eye[2] + h[2]}};
             m.seen[i] = true;
             if (own_hands_shape(i, &shape[i])) m.behind[i] = &shape[i];
-        } else if (now->held && sound(now->at, now->way)) { // the character does something else with it: where the player's is
+        } else if (now->held && sound(now->at, now->way)) {
             m.hand[i] = (hk_pose){{now->way.x, now->way.y, now->way.z, now->way.w}, {now->at.x, now->at.y, now->at.z}};
             m.seen[i] = true;
         }

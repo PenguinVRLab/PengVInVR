@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* ck_fov.c — the field-of-view maths (ck_fov.h). */
 #include "camkit/ck_fov.h"
 
 #include "camkit/ck_math.h"
@@ -175,7 +174,7 @@ float ck_fov_clamp_to_measured_constant(const ck_fov_cal *cal, float constant, i
     }
     if (!isfinite(wide_deg) || !hold_wide)
         return constant;
-    if (cal->model != CK_FOV_INVTAN) /* tan, degrees and angle grow with the angle */
+    if (cal->model != CK_FOV_INVTAN)
         return fminf(constant, wide_c);
     return fmaxf(constant, wide_c);
 }

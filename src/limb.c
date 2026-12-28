@@ -6,8 +6,8 @@
 #include <math.h>
 #include <string.h>
 
-#define STRETCH 0.985f // of the arm's length: a straight arm has no elbow to turn
-#define SHARE 0.5f     // of the wrist's twist that the forearm takes, or the skin at the wrist is wrung
+#define STRETCH 0.985f
+#define SHARE 0.5f
 
 static float dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static void cross(const float a[3], const float b[3], float out[3]) {
@@ -21,8 +21,6 @@ static bool unit(float v[3]) {
     for (int i = 0; i < 3; i++) v[i] /= one;
     return true;
 }
-
-// ---- Turns
 
 static bool whole(float q[4]) {
     const float one = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
@@ -52,7 +50,7 @@ void turn_between(const float a[4], const float b[4], float t, float out[4]) {
     else memcpy(out, b, sizeof q);
 }
 void turn_of_axes(const float x[3], const float y[3], const float z[3], float out[4]) {
-    const float m[3][3] = {{x[0], y[0], z[0]}, {x[1], y[1], z[1]}, {x[2], y[2], z[2]}}; // rows
+    const float m[3][3] = {{x[0], y[0], z[0]}, {x[1], y[1], z[1]}, {x[2], y[2], z[2]}};
     const float trace = m[0][0] + m[1][1] + m[2][2];
     if (trace > 0) {
         const float s = sqrtf(trace + 1) * 2;
@@ -79,18 +77,15 @@ static void around(const float axis[3], float angle, float out[4]) {
     for (int i = 0; i < 3; i++) out[i] = axis[i] * s;
     out[3] = cosf(angle / 2);
 }
-// The shortest turn from one direction to another, both of length one.
 static void onto(const float a[3], const float b[3], float out[4]) {
     cross(a, b, out);
     out[3] = 1 + dot(a, b);
     if (whole(out)) return;
-    const float other[3] = {fabsf(a[0]) < 0.7f, fabsf(a[0]) >= 0.7f, 0}; // straight back: around anything at a right angle
+    const float other[3] = {fabsf(a[0]) < 0.7f, fabsf(a[0]) >= 0.7f, 0};
     cross(a, other, out);
     out[3] = 0;
     whole(out);
 }
-
-// ---- The arm
 
 bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB_BONES][3], float *reach) {
     const limb_bone *u = &w->bone[UPPER], *f = &w->bone[FORE], *h = &w->bone[HAND];
@@ -98,7 +93,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     for (int i = 0; i < 3; i++) upper[i] = f->at[i] - u->at[i], fore[i] = h->at[i] - f->at[i], to[i] = h->at[i] + (w->to[i] - h->at[i]) * w->weight - u->at[i];
     const float short_a = sqrtf(dot(upper, upper)), short_b = sqrtf(dot(fore, fore)), wanted = sqrtf(dot(to, to));
     if (!(short_a > 0.02f && short_b > 0.02f && short_a < 2 && short_b < 2) || !(wanted < 100)) return false;
-    // A player's arm may be longer than the character's, and their shoulder elsewhere.
     const float longer = fmaxf(1, fminf(fmaxf(w->longest, 1), wanted / ((short_a + short_b) * STRETCH))), a = short_a * longer, b = short_b * longer;
     turn_between(h->turn, w->turn, w->weight, hand);
     float from_shoulder[3];
@@ -106,7 +100,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     *reach = sqrtf(dot(from_shoulder, from_shoulder)) / (short_a + short_b);
     const float d = fmaxf(fminf(wanted, (a + b) * STRETCH), fabsf(a - b) + 0.03f);
 
-    // The elbow: where the game has it, and where it is to point.
     float way[3], points[3], old[3], wrist[3];
     memcpy(way, to, sizeof way);
     if (!unit(way)) return false;
@@ -115,7 +108,7 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     memcpy(straight, wrist, sizeof straight);
     if (!unit(straight)) return false;
     sum(upper, straight, -dot(upper, straight), old);
-    const float bent = sqrtf(dot(old, old)) / short_a; // the sine of the angle at the shoulder
+    const float bent = sqrtf(dot(old, old)) / short_a;
     float hint[3];
     memcpy(hint, w->elbow, sizeof hint);
     if (!unit(hint)) return false;
@@ -129,7 +122,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     float new_upper[3], new_fore[3], was[3], is[3];
     for (int i = 0; i < 3; i++) new_upper[i] = a * (way[i] * cosine + points[i] * sine), new_fore[i] = d * way[i] - new_upper[i];
 
-    // The upper arm goes there with the elbow's hinge; an arm the game holds straight has none to go by.
     float turn_u[4], turn_f[4], shortest[4], hinged[4], before[4], after[4], back[4];
     memcpy(was, upper, sizeof was), memcpy(is, new_upper, sizeof is);
     if (!unit(was) || !unit(is)) return false;
@@ -139,7 +131,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
         turn_back(before, back);
         turn_times(after, back, hinged);
         turn_between(shortest, hinged, fminf((bent - 0.05f) / 0.1f, 1), turn_u);
-        // Between the two the upper arm would miss the elbow by a little.
         float lands[3], rest[4];
         turn_vector(turn_u, was, lands);
         onto(lands, is, rest);
@@ -152,7 +143,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     onto(carried, is, one);
     turn_times(one, turn_u, turn_f);
 
-    // How far the hand is wrung against the forearm: some of that is the forearm's.
     float along[4], off[4];
     turn_times(turn_f, h->turn, along);
     turn_back(along, back);
@@ -162,7 +152,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     around(is, twist * SHARE, one);
     turn_times(one, turn_f, turn_f);
 
-    // Against what they hang on, which has gone with the bone before it.
     float on[4], turned[4];
     turn_times(turn_u, u->turn, turned);
     turn_back(u->hangs, back);
@@ -174,7 +163,6 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     turn_times(turn_f, h->hangs, on);
     turn_back(on, back);
     turn_times(back, hand, turns[HAND]);
-    // Longer along itself. What each hangs on goes with the bone before it, so in its own terms that is where it always was.
     memset(shift, 0, LIMB_BONES * sizeof *shift);
     const float *const part[LIMB_BONES] = {NULL, upper, fore}, *const on_what[LIMB_BONES] = {NULL, f->hangs, h->hangs};
     for (int i = FORE; i <= HAND; i++) {
@@ -187,13 +175,10 @@ bool limb_solve(const limb_wish *w, float turns[LIMB_BONES][4], float shift[LIMB
     return good;
 }
 
-// ---- Fingers
-
 #define DEGREES 0.01745329f
 void finger_ways(int finger, bool right, float closed, float around, float ways[FINGER_JOINTS][3]) {
-    // How far each of the three parts is bent from the hand, in degrees: open, a fist, around a thing in the hand.
     static const float BENT[3][FINGER_JOINTS] = {{10, 24, 34}, {74, 168, 228}, {46, 112, 160}};
-    static const float SPREAD[FINGERS] = {0, 0.07f, 0.01f, -0.06f, -0.15f}; // of an open hand
+    static const float SPREAD[FINGERS] = {0, 0.07f, 0.01f, -0.06f, -0.15f};
     static const float AT_THUMB[3][FINGER_JOINTS][3] = {
         {{0.62f, 0.68f, 0.38f}, {0.80f, 0.52f, 0.30f}, {0.90f, 0.36f, 0.24f}},
         {{0.70f, 0.42f, 0.58f}, {0.72f, -0.20f, 0.66f}, {0.42f, -0.80f, 0.42f}},
@@ -223,7 +208,6 @@ bool finger_solve(const finger_bones *f, int finger, const float ways[FINGER_JOI
         length[j] = sqrtf(dot(is[j], is[j]));
         if (!(length[j] > 0.005f && length[j] < 0.12f) || !unit(is[j])) return false;
     }
-    // Nothing comes after the last one: it lies along itself as the one before it does.
     const int last = f->count - 1;
     turn_back(f->turn[last - 1], back);
     turn_vector(back, is[last - 1], own);
@@ -236,7 +220,6 @@ bool finger_solve(const finger_bones *f, int finger, const float ways[FINGER_JOI
     for (int j = 0; j < f->count; j++) {
         const float side[3] = {0, 1, 0};
         float turned[4], now[4], want[4], whole_way[4], on[4];
-        // A finger's joints are hinges across the hand; the thumb goes the shortest way.
         if (finger != THUMB && turn_of_two(is[j], side, now) && turn_of_two(ways[j], side, want)) turn_back(now, back), turn_times(want, back, whole_way);
         else onto(is[j], ways[j], whole_way);
         turn_between((const float[4]){0, 0, 0, 1}, whole_way, fminf(fmaxf(weight, 0), 1), turned);

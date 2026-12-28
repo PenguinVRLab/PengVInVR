@@ -1,7 +1,6 @@
 /* SPDX-FileCopyrightText: 2026 Patrick Carey
  * SPDX-License-Identifier: MIT
  */
-/* ck_math.c — encodings, the head decomposition, the reference, the wrap (ck_math.h). */
 #include "camkit/ck_math.h"
 
 #include <math.h>
@@ -23,7 +22,6 @@ static float u2f(uint32_t u)
     return f;
 }
 
-/* Round to nearest (half away from zero) with saturation to [lo, hi], clamped in double BEFORE the conversion. */
 static long long saturate_round(float v, double lo, double hi)
 {
     double d = (double)v;
@@ -126,7 +124,7 @@ float ck_quantise_in_clamp(float value, int encoding, float lo, float hi)
         c = (float)n;
         break;
     }
-    default: { /* CK_ENC_F32HI: step the halfword's magnitude */
+    default: {
         const uint32_t hb = bits & 0xFFFFu;
         const int neg = (hb & 0x8000u) != 0;
         uint32_t nb;
@@ -153,7 +151,7 @@ int ck_encode_write(const ck_host *h, uint32_t addr, float value, int encoding)
     if (encoding == CK_ENC_F32HI && h->read) {
         uint32_t now = 0;
         if (h->read(h->ctx, addr, 2, &now) == 0 && (now & 0xFFFFu) == bits)
-            return 0; /* the same halfword: no write, so a recompiled block is not thrown away every frame */
+            return 0;
     }
     h->write(h->ctx, addr, width, bits);
     return 1;
@@ -234,7 +232,6 @@ float ck_wrap_value(float v, ck_wrap w)
     if (!(w.period > 0.0f))
         return v;
     if (w.lo == 0.0f) {
-        /* Exactly this (no subtraction of 0, so a -0 stays -0) */
         v = fmodf(v, w.period);
         return (v < 0.0f) ? v + w.period : v;
     }

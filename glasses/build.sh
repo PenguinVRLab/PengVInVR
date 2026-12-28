@@ -34,6 +34,8 @@ cmake -S "$work/monado" -B "$work/build" -G Ninja \
     -DXRT_INSTALL_SYSTEMD_UNIT_FILES=OFF -DXRT_BUILD_SAMPLES=OFF -DBUILD_TESTING=OFF
 ninja -C "$work/build" install
 
+rm -rf "$out/bin" "$out/lib" "$out/licences" # nothing of an earlier build stays beside the new programs
+
 mkdir -p "$out/bin" "$out/lib"
 install -s -m755 "$work/install/bin/monado-service" "$work/install/bin/penguinlens-2d" "$out/bin/"
 install -s -m755 "$work/install/lib/libopenxr_monado.so" "$out/lib/"
