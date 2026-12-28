@@ -48,8 +48,8 @@ typedef struct {
     float far, back; // how far, and how far it came back since without that being a pull or a release
 } play_shot;
 
-// The right stick's click. Short: it makes the left stick the D-pad, and the next one makes it walk again. Held: the game's weapon
-// wheel. The free hand's grip is the reload's then, and opens no wheel that the player did not want.
+// The right stick's click. Held: the game's weapon wheel. Short: nothing; the left controller's Menu button makes the left stick the
+// D-pad, and the next press makes it walk again. The free hand's grip is the reload's then, and opens no wheel that the player did not want.
 typedef struct {
     bool wheel;   // the weapon wheel is open by it, until the next click, A, or a pull
     bool pointed; // the stick has pointed at a weapon in it,

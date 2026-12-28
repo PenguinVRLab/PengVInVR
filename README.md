@@ -56,41 +56,38 @@ shows no more than that anyway.
 These are the default VR controls. They work once **Play with VR controllers** is switched on; it is off at first, and the game is then played with a gamepad, a mouse or a keyboard.
 A connected gamepad keeps working beside them. The button names are those of a PlayStation pad, then the Xbox name where it differs.
 
-| VR controller | Is | In the game, on foot |
-| --- | --- | --- |
-| Right trigger | R2 / RT | fire |
-| Left trigger | L2 / LT | aim. With *Aim with your hand* and head look on, raising the gun aims too |
-| Right grip | R1 / RB | nothing by itself, so that holding the gun never takes cover. In menus and vehicles it is R1 |
-| Left grip | L1 / LB | weapon wheel, while held. **With Reload by hand on** it grabs: the magazine at the pouch on your belt, the slide on top of the gun, and away from both whatever is there to pick up (a short L1). In menus it is L1 |
-| Left stick | left stick, or the D-pad | walk |
-| Right stick | right stick | turn; points at a weapon in the weapon wheel |
-| **Right stick, clicked** | **D-pad on, D-pad off** | the left stick is the D-pad until the next click |
-| Right stick, click held | L1 / LB | the weapon wheel |
-| Left stick, clicked | L3 | |
-| A, B, X, Y | cross, circle, square, triangle / A, B, X, Y | With Reload by hand on *Full*, A opens the gun |
-| **A and B together** | Options / Menu (Start) | pause |
-| **X and Y together** | Create / View (Select) | |
-| Menu, on the left controller | Options / Menu (Start) | pause |
-| Both grips and both stick clicks | | puts the view in front of you again. So does Ctrl+F9 |
+| VR controller                  | Button                          | On foot                                                           |
+| ------------------------------ | ------------------------------- | ----------------------------------------------------------------- |
+| Right trigger                  | R2 / RT                         | Fire                                                              |
+| Left trigger                   | L2 / LT                         | Aim                                                               |
+| Right grip                     | R1 / RB                         | Nothing (R1 in menus and vehicles)                                |
+| Left grip                      | L1 / LB                         | Weapon wheel while held. With Reload by hand on: grab             |
+| Left stick                     | Left stick                      | Walk                                                              |
+| Right stick                    | Right stick                     | Turn                                                              |
+| Left stick click               | L3                              |                                                                   |
+| Right stick, long click        | Weapon wheel toggle             | Wheel opens and stays open; pick with A, trigger or another click |
+| Left Menu button               | D-pad toggle                    | Left stick switches between walking and the D-pad                 |
+| A, B, X, Y                     | Cross, Circle, Square, Triangle |                                                                   |
+| A + B                          | Start                           | Pause                                                             |
+| X + Y                          | Select                          |                                                                   |
+| Both grips + both stick clicks | L1+R1+L3+R3                     | Recentre (also Ctrl+F9)                                           |
 
-**The D-pad.** Click the right stick once, shortly: a strong buzz, and the left stick is the D-pad. Click again, a weak buzz, and it walks again. Words in the headset say which it is.
+- **Aiming.** With *Aim with your hand* and head look on, raising the gun aims too.
+- **D-pad.** Press the left controller's Menu button: a strong buzz, and the left stick is the D-pad. Press again: a weak buzz, and it walks again. Words in the headset say which it is. On Valve Index controllers, press the left trackpad.
+- **Weapon wheel.** Hold the right stick's click for a quarter of a second. Point at a weapon with the right stick, then press **A** to take it. You can let go of the stick first. A short click does nothing.
+- **Grab.** With Reload by hand on, the left grip grabs: a magazine at the pouch, the slide over the gun, and anywhere else whatever is there to pick up (a short L1). With Reload by hand on *Full*, A opens the gun.
+- R3, which looks behind, is not on the VR controllers. A gamepad beside them still has it.
 
-**The weapon wheel.** Hold the right stick's click for a quarter of a second. The wheel opens and stays open: point at a weapon with the right stick, then press **A** to take
-it. You can let go of the stick first; the wheel keeps pointing where you pointed. Clicking the stick again, or pulling the right trigger, takes it too.
+**Settings that change the controls:**
 
-R3, which looks behind, is not on the VR controllers. A gamepad beside them still has it.
-
-**What changes them:**
-
-- **Weapon wheel on the right stick** (on at first). Off: every click of the right stick is the D-pad's, and the left grip is L1 also with Reload by hand, wherever there is nothing to grab.
+- **Weapon wheel on the right stick** (on at first). Off: the left grip is L1 and opens the wheel, also with Reload by hand, and the right stick's click does nothing.
 - **Gun hand** (right at first). Left swaps the triggers and the grips; the sticks and buttons stay where they are.
 - **Magazine pouch** (Side hip at first; Front of the belt; Both). Where on your belt you reach for ammunition with Reload by hand.
 - **Punches** (the game's own punch, at first): with empty hands, on foot in first person, close a fist, which is grip and trigger together, and hit somebody.
 
-**Reloading by hand:** take a magazine from the pouch on your belt with the grip, at the front of your left hip as it comes, and push it up into the gun.
-The pouch stays at your belt when you bend over. **To pick something up, reach in front of you,** and bend over for what is on the ground:
-a squeeze at the pouch takes a magazine, a squeeze away from the pouch and the gun picks up. With **Pull the slide**
-on, a gun that was empty wants one thing more: put your left hand over the top of it, squeeze, pull back until it clicks, and let go.
+**Reloading by hand.** It takes some getting used to, which is what **Training mode** is for: leave it on, and it draws the pouch and magazines on your belt and tells you each next step. The reload follows your gun-hand controller, not the gun you see. Squeeze the other hand's grip at the pouch on your belt to take a magazine, then bring it up to just under your gun hand. With **Pull the slide** on, an empty gun needs one more step: put your other hand just over the top of your gun hand, squeeze, pull straight back until it clicks, and let go. If the drawn gun and your hand don't line up, go by your hand. The drawn pouch and magazines are placeholders: the plan is for a later version to let you grab and handle the game's own models.
+
+**Picking things up.** Reach out in front of you, and bend over for what is on the ground; the pouch stays at your belt when you do. A squeeze at the pouch takes a magazine, a squeeze away from the pouch and the gun picks up.
 
 ## Known problems
 

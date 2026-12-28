@@ -877,7 +877,7 @@ void scene_build(const scene_moment *m, scene *out) {
 #ifndef TEST_BAR
     if (m->click.wheel || m->click.dpad) { // instead of the reload's words
         if (m->click.wheel) two_lines(m, "POINT WITH THE STICK", "PRESS A TO TAKE THE WEAPON");
-        else two_lines(m, "LEFT STICK IS THE DPAD", "CLICK RIGHT STICK TO WALK");
+        else two_lines(m, "LEFT STICK IS THE DPAD", "PRESS MENU TO WALK");
         return;
     }
     const hands_reload_state *r = &m->reload; // the words need no hand

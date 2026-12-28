@@ -367,8 +367,8 @@ void pad_start(void) {
     const pengvin_config_api_t *c = &host->config;
     s.setting = c->register_bool(c->ctx, text("vr_gamepad"), text("Play with VR controllers"),
                                  text("The headset's two controllers are the gamepad. The triggers are L2 and R2, the left grip L1. The right grip is R1 in "
-                                      "menus and vehicles, and nothing on foot. A and B together are Start, X and Y together Select. Click the right stick, "
-                                      "and the left stick is the D-pad until the next click. A connected gamepad keeps working."),
+                                      "menus and vehicles, and nothing on foot. A and B together are Start, X and Y together Select. The left "
+                                      "controller's Menu button makes the left stick the D-pad, until it is pressed again. A connected gamepad keeps working."),
                                  false, NULL, 0);
     s.ring = c->register_bool(c->ctx, text("vr_ring"), text("Weapon wheel on the right stick"),
                               text("With the VR controllers: hold the right stick's click to open the weapon wheel. Point with the stick, then press A to take "

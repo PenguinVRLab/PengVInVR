@@ -44,7 +44,7 @@
 #define AIMED_NS 500000000   // the game has raised the gun by then, if it was told to aim so long ago
 #define SLOW_NS 300000000    // a finger that was on the trigger for longer before the pull only rested there
 #define NO_SHOT_NS 2000000000 // a pull whose round has not gone by then fired nothing
-#define RING_NS 250000000    // the right stick's click, held for so long, opens the weapon wheel
+#define RING_NS 250000000    // the right stick's click, held for so long, opens the weapon wheel; shorter, it is nothing
 #define TELLS_NS 2000000000  // for so long there are words about the weapon wheel, or the D-pad
 #define PUZZLES_NS 1000000000 // and again when the D-pad is held for so long: it may be somebody who wants to walk
 #define MENU_NS 500000000    // the game's thread is not heard of: a menu, or loading
@@ -64,7 +64,8 @@ static struct {
     unsigned told_away;           // the script thread's: how often it has said where such a hand was
     atomic_uint lowers, pairs[2], took; // for the log: A to the game, X+Y and A+B together, A that took a weapon from the wheel
     atomic_uint wheel_a;          // 1 + the number of the press of A that took a weapon in it: not the reload's
-    atomic_uint wheels, dpads[2]; // for the log: how often the click opened the wheel, and had the D-pad off and on
+    atomic_uint wheels, dpads[2]; // for the log: how often the click opened the wheel, and the Menu button had the D-pad off and on;
+    atomic_uint shorts;           // and how often the click was too short for the wheel
     _Atomic uint32_t turns;       // the game's ticks
     _Atomic int64_t on_foot;      // until when the trigger is a gun's
     _Atomic int64_t open;         // until when that gun is open, and does not fire
@@ -216,11 +217,9 @@ static void click(play *p, const play_hand *h, bool wheels, bool both, bool menu
     }
     if (c->waiting) {
         if (both) c->waiting = false;
-        else if (!c->down) { // short; in a menu, which has no weapon wheel, of any length
+        else if (!c->down) { // short, or in a menu, which has no weapon wheel: nothing. A thumb that turns the view presses down now and then
             c->waiting = false;
-            p->dpad = !p->dpad, p->dpad_told = now + TELLS_NS;
-            atomic_fetch_add(&s.dpads[p->dpad], 1);
-            controllers_buzz(1, p->dpad ? 0.6f : 0.3f, p->dpad ? 60 : 20);
+            atomic_fetch_add(&s.shorts, 1);
         } else if (wheels && !menu && now - c->since > RING_NS) {
             c->waiting = false, c->taken = true;
             *r = (play_ring){.wheel = true, .told = now + TELLS_NS};
@@ -229,6 +228,15 @@ static void click(play *p, const play_hand *h, bool wheels, bool both, bool menu
         }
     }
     if (r->wheel) pad->buttons |= PENGVIN_PAD_LEFT_SHOULDER;
+}
+
+// The left controller's Menu button: the left stick is the D-pad from one press to the next. It is not Start: both of the right hand's
+// buttons together are.
+static void menu_button(play *p, const play_hand *h, int64_t now) {
+    if (!press(&p->on[0][ON_MENU], h->menu, now)) return;
+    p->dpad = !p->dpad, p->dpad_told = now + TELLS_NS;
+    atomic_fetch_add(&s.dpads[p->dpad], 1);
+    controllers_buzz(0, p->dpad ? 0.6f : 0.3f, p->dpad ? 60 : 20);
 }
 
 // The left stick: it walks, or is the D-pad.
@@ -253,7 +261,8 @@ static void update(play *p, const play_view *view, bool left_handed, int64_t now
         if (p->shot.on) atomic_fetch_add(&s.lost, 1);
         p->shot = (play_shot){0};
     }
-    if (!view || !view->hand[1].awake) p->ring = (play_ring){0}, p->dpad = false; // nobody could turn it off
+    if (!view || !view->hand[1].awake) p->ring = (play_ring){0}; // nobody could take a weapon
+    if (!view || !view->hand[0].awake) p->dpad = false; // nobody could turn it off
     if (!view) return;
 
     const play_hand *l = &view->hand[0], *r = &view->hand[1];
@@ -293,8 +302,10 @@ static void update(play *p, const play_view *view, bool left_handed, int64_t now
 
         const bool is[ON_ALL] = {[ON_LOWER] = h->lower, [ON_UPPER] = h->upper, [ON_STICK] = h->stick, [ON_MENU] = h->menu, [ON_PAIR] = h->pair};
         if (i == 1) click(p, h, rings, l->stick || (l->closed && r->closed), menu, now, pad);
+        if (i == 0 && !h->bare) menu_button(p, h, now);
         for (int k = ON_LOWER; k < ON_ALL; k++) {
             if (k == ON_STICK && i == 1) continue;
+            if (k == ON_MENU && i == 0 && !h->bare) continue;
             if (k == ON_LOWER && on[k].down && on[k].n != h->lower_n) on[k].down = false; // let go of and pressed again, unseen
             // A tap the game has not had yet, or has only just had, is not run over by the next press. That one waits its turn, and is a
             // tap itself if it was let go of meanwhile. (Before that, the second of two quick taps could swallow the first at a low frame rate.)
@@ -629,6 +640,8 @@ static void look_at_trigger(int64_t now) {
     const unsigned grabs = atomic_exchange(&s.grabs, 0);
     if (wheels || off || on || grabs)
         say(PENGVIN_LOG_INFO, "pad: the right stick's click, 10 s: the weapon wheel %u times, the D-pad on %u times and off %u times; the free hand grabbed %u times (L1)", wheels, on, off, grabs);
+    const unsigned shorts = atomic_exchange(&s.shorts, 0);
+    if (shorts || off || on) say(PENGVIN_LOG_INFO, "pad: the left Menu button, 10 s: it had the D-pad on %u times and off %u times; the right stick's click was too short for the weapon wheel %u times, and did nothing", on, off, shorts);
     const unsigned lowers = atomic_exchange(&s.lowers, 0), starts = atomic_exchange(&s.pairs[1], 0), selects = atomic_exchange(&s.pairs[0], 0), took = atomic_exchange(&s.took, 0);
     if (lowers || starts || selects || took)
         say(PENGVIN_LOG_INFO, "pad: the buttons, 10 s: A %u times, A+B together %u times (Start), X+Y together %u times (Select); A took a weapon from the wheel %u times",

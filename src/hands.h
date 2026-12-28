@@ -33,10 +33,10 @@ typedef struct {
 } hands_reload_state;
 
 // The setting "Show hands". The reload's things are right without the gloves and the gun, for when the game shows its own hands.
-// SHOW_WORDS: nothing but the words about the right stick's click, which a press asks for and not the setting.
+// SHOW_WORDS: nothing but the words about the weapon wheel or the D-pad, which a press asks for and not the setting.
 typedef enum { SHOW_NOTHING, SHOW_RELOAD, SHOW_ALL, SHOW_CHOICES, SHOW_WORDS } hands_show;
 
-// What the right stick's click has done (play.c), as far as the player is told.
+// What the right stick's click and the left Menu button have done (play.c), as far as the player is told.
 typedef struct {
     bool wheel; // the game's weapon wheel is open: how to take a weapon
     bool dpad;  // the left stick is the D-pad: how to walk again
