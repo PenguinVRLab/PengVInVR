@@ -115,6 +115,8 @@ enum { HOME, WITH_HEAD, STANDS }; // the screen: as without head look, before th
 
 static struct {
     pengvin_config_id_t look, stick, lean, lever, degrees, age, around;
+    pengvin_config_id_t fitting; // read by the headset's thread too, and only once `fit_there` says so
+    atomic_bool fit_there;
 
     // From the script thread to the others.
     atomic_uint state;
@@ -223,6 +225,7 @@ int head_ped_aims(void) { return !(g.script.known >> PED_AIMING & 1) ? -1 : (int
 
 bool head_wanted(void) { return atomic_load(&g.state) & LOOK; }
 bool head_around_wanted(void) { return atomic_load(&g.state) & AROUND; }
+int head_fit_wanted(void) { return !atomic_load(&g.fit_there) ? -1 : host->config.get_bool(host->config.ctx, g.fitting); }
 void head_headset(float across) { atomic_store(&g.headset, across > 0 && across < 100 ? across : 0); }
 
 void head_fit(float tangent) { atomic_store(&g.fit, tangent > 0 && tangent < 100 ? tangent : 0); }
@@ -726,6 +729,16 @@ bool head_tick(double dt, bool player_ready, float game_fov) {
     return true;
 }
 
+// The screen's own setting, kept here for its place in the list: the list is in the order of registering, and this one
+// belongs right under the world's.
+static void fit_setting(void) {
+    const pengvin_config_api_t *c = &host->config;
+    g.fitting = c->register_bool(c->ctx, text("glasses_fit"), text("Shrink the picture to fit AR glasses"),
+                                 text("So that you see all of it, with its edges. Off: the picture is larger than the glasses show, and looking around "
+                                      "with Head look feels quicker. VR headsets are not affected."), true, NULL, 0);
+    atomic_store(&g.fit_there, true);
+}
+
 void head_start(void) {
     const pengvin_config_api_t *c = &host->config;
     const pengvin_utf8_t levers[LEVERS] = {
@@ -733,9 +746,10 @@ void head_start(void) {
     g.look = c->register_bool(c->ctx, text("head_look"), text("Head look"),
                               text("Turning your head turns the view, in first person. The stick turns the body."),
                               false, NULL, 0);
-    g.around = c->register_bool(c->ctx, text("world_view"), text("The world around you, in first person"),
+    g.around = c->register_bool(c->ctx, text("world_view"), text("World projection"),
                                 text("With head look on. At life size around you instead of on a screen; a screen again in third "
                                      "person, pauses, cutscenes and scopes."), false, NULL, 0);
+    fit_setting();
     g.stick = c->register_bool(c->ctx, text("stick_pitch"), text("The stick tilts the view"),
                                text("With head look on, the stick still looks up and down. This tilts the horizon."), false, NULL, 0);
     g.lean = c->register_bool(c->ctx, text("head_lean"), text("Leaning moves the view"),
