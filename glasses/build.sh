@@ -6,6 +6,8 @@
 #
 #   glasses/build.sh WORK OUT     WORK keeps Monado's source and the build; OUT becomes the "glasses" folder
 #
+# OUT/licences gets the notices of everything else that is compiled into the programs (glasses/notices.py finds it).
+#
 # Build it on the oldest system it must run on. Needs git, cmake, ninja, python3, a C and C++ compiler, glslang and the
 # headers of Vulkan, Eigen 3, libusb, libudev, X11 (xcb, randr), Wayland and its protocols, libdrm, GL and EGL.
 set -euo pipefail
@@ -33,6 +35,10 @@ cmake -S "$work/monado" -B "$work/build" -G Ninja \
     -DXRT_IPC_MSG_SOCK_FILENAME=pengvin-vr/comp_ipc -DXRT_IPC_SERVICE_PID_FILENAME=pengvin-vr/service.pid \
     -DXRT_INSTALL_SYSTEMD_UNIT_FILES=OFF -DXRT_BUILD_SAMPLES=OFF -DBUILD_TESTING=OFF
 ninja -C "$work/build" install
+
+# The notices first: when one is missing this stops, and then the folder holds no program without its notice.
+rm -rf "$out/bin" "$out/lib" "$out/licences"
+python3 "$here/glasses/notices.py" "$work/monado" "$work/build" "$out" monado-service penguinlens-2d libopenxr_monado.so
 
 mkdir -p "$out/bin" "$out/lib"
 install -s -m755 "$work/install/bin/monado-service" "$work/install/bin/penguinlens-2d" "$out/bin/"
