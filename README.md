@@ -28,7 +28,7 @@ controller, punches, and reloading by hand. PengVIn itself is not changed.
 
 - We tested with PengVIn 0.3.2; newer versions should work as long as they run that same game version. With any other game version, head look, aiming,
   punches and reloading by hand turn themselves off.
-- Linux with an AMD graphics card (Vulkan 1.3). NVIDIA has not been tried.
+- Linux with an AMD graphics card (Vulkan 1.3). Tested on a Steam Machine and a Steam Deck, see [Tested hardware](#tested-hardware). NVIDIA has not been tried.
 - A headset or AR glasses. For the glasses (RayNeo Air 3s), see [AR glasses](#ar-glasses).
 - A headset has to work with [WiVRn](https://github.com/WiVRn/WiVRn), such as a Quest 3: the app on the headset, and the flatpak `io.github.wivrn.wivrn` on
   the computer, both the same version. Pair the headset in WiVRn's own app once, before the first game. SteamVR through the system's OpenXR may work and has not been tried.
@@ -125,6 +125,24 @@ A connected gamepad keeps working beside them. The button names are those of a P
 **Reloading by hand.** It takes some getting used to, which is what **Training mode** is for: leave it on, and it draws the pouch and magazines on your belt and, with Reload by hand on *Full*, tells you each next step. The reload follows your gun-hand controller, not the gun you see. Squeeze the other hand's grip at the pouch on your belt to take a magazine, then bring it up to just under your gun hand. With **Pull the slide** on, an empty gun needs one more step: put your other hand just over the top of your gun hand, squeeze, pull straight back until it clicks, and let go. If the drawn gun and your hand don't line up, go by your hand. The drawn pouch and magazines are placeholders: the plan is for a later version to let you grab and handle the game's own models.
 
 **Picking things up.** Reach out in front of you, and bend over for what is on the ground; the pouch stays at your belt when you do. A squeeze at the pouch takes a magazine, a squeeze away from the pouch and the gun picks up.
+
+## Tested hardware
+
+These are the two setups we play on, with our settings and the frame rate we measured in the game. Both run SteamOS and PengVIn 0.3.2, without frame generation.
+
+|                     | Steam Machine                                             | Steam Deck                                   |
+| ------------------- | --------------------------------------------------------- | -------------------------------------------- |
+| Shown on            | Quest 3, through WiVRn                                    | RayNeo Air 3s, through PenguinLens           |
+| **Frame rate**      | **About 30 fps, mostly 20 to 40**                         | **About 15 fps, mostly 14 to 16**            |
+| Output resolution   | 3840x2160, drawn at 2560x1440                             | 1024x640                                     |
+| Upscaler            | The game's own, Quality                                   | FSR 4 (INT8), Ultra Performance              |
+| Console             | Series X                                                  | Series S                                     |
+| Graphics            | Series S preset with our own changes, mostly medium       | Texture detail 25%                           |
+| Distance and grass  | 100% and 80%                                              | 25% and 25%                                  |
+| Ray tracing         | On, low                                                   | Load ray tracing off                         |
+| Fast shaders        | Auto                                                      | On                                           |
+
+On the Steam Machine a lower **Output resolution** should run faster: a headset shows no more than 2560x1440 anyway. We have not measured that yet.
 
 ## Known problems
 
