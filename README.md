@@ -172,7 +172,7 @@ hold the name of your headset and folders on your computer.
 
 `make` builds the mod into `build/pengvin-vr`. It needs a C compiler and the headers of Vulkan and OpenXR: Debian 13's
 (`gcc make libvulkan-dev libopenxr-dev`) do, Ubuntu 24.04's OpenXR 1.0.20 is too old. `make glasses` adds the glasses' driver; it needs podman and
-the network. The tests and the design notes are not part of this version.
+the network.
 
 ## Licence and thanks
 
