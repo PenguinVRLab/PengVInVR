@@ -50,6 +50,8 @@ void head_saw(unsigned asked, const uint8_t *rgba, uint32_t width, uint32_t heig
 float head_tan(void);   // of half the angle drawn last, top to bottom
 float head_shape(void); // the shown picture's width over its height
 
+int head_ped_aims(void); // the game's thread, after head_tick: whether the game says the character aims; below 0: it does not say
+
 // ---- The headset's thread
 bool head_wanted(void);
 bool head_mark(unsigned asked, float mark[2]); // for the picture head_screen takes for it; false: no crosshair to draw

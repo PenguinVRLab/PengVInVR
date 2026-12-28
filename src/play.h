@@ -72,6 +72,8 @@ typedef struct {
     int64_t aside_at;
     play_shot shot;
     int64_t finger, aims; // since when the finger is on the gun's trigger, and the game is told to aim; 0: not
+    bool raised;          // the game is told to aim because the gun is up,
+    int let;              // and what ended that when it ended, for the log
 } play;
 
 // Any thread, one at a time. `view` NULL: nothing is known of the hands, and nothing is pressed.
@@ -87,6 +89,8 @@ void play_elsewhere(bool on); // any thread: it does go to somebody else, and no
 // gives each press one owner and hides from the reload what is the game's, and play_tick(true) after it.
 void play_tick(bool after);
 void play_share(reload_input *in, const reload *motion);
+void play_waited(int64_t gap); // any thread, for the log: so long PengVIn did not ask for the pads
+void play_game_aims(int aims); // the game's thread, each tick, for the log: the game says the character aims, or not; below 0: it does not say
 void play_raised(bool up); // the gun is up: the game is to aim, so that people see it pointed at them. Again every frame
 void play_fists(bool empty); // on foot with nothing in the hands: a closed one is a fist, and aims at nobody. Again every frame
 bool play_punch(void);       // one press of the game's punch. False: the controllers are not the gamepad now

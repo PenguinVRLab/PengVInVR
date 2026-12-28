@@ -6,6 +6,7 @@
 #include "aim.h"
 #include "body.h"
 #include "hands.h"
+#include "head.h"
 #include "own_hands.h"
 #include "module.h"
 #include "play.h"
@@ -81,6 +82,7 @@ static void on_tick(uintptr_t user, uint32_t frame, double dt, bool player_ready
     body_tick(dt);
     camera_tick(dt, player_ready);
     arms_tick(dt, player_ready);
+    play_game_aims(head_ped_aims());
     play_tick(false);
     const int64_t before = tick_ns();
     weapon_tick(dt, player_ready);

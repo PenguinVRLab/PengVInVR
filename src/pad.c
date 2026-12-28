@@ -94,8 +94,8 @@ static uint32_t with_controllers(uint32_t slot, bool connected, pengvin_pad_t *p
     static bool given; // one seat gets it: the game puts all of them together
     if (slot == 0) given = false;
     if (atomic_load(&s.stop) || !atomic_load(&s.on)) return 0;
-    const int64_t now = now_ns();
-    atomic_store(&s.called, now);
+    const int64_t now = now_ns(), before = atomic_exchange(&s.called, now);
+    if (before) play_waited(now - before);
     if (!connected || !pad) return 0;
     atomic_store(&s.seated, now);
     if (now < atomic_load(&s.wakes_until) && is_wake(pad)) {

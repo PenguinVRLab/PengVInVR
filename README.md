@@ -43,7 +43,7 @@ For first-person VR switch these on as well, on the same page:
 
 - **Head look** and **The world around you, in first person**
 - **Play with VR controllers**
-- **Reload by hand**, if you want to. **Training mode** shows you how: a drawn pouch with magazines on your belt, and words for the next step.
+- **Reload by hand**, if you want to. **Training mode** shows you how: a drawn pouch with magazines on your belt and, with Reload by hand on *Full*, words for the next step.
 
 Then go to first person in the game. To take it off again, switch the mod off in the launcher, or delete the folder `pengvin-vr`.
 To update, close the game and put the new folder in place of the old one; your settings are kept elsewhere.
@@ -65,7 +65,7 @@ A connected gamepad keeps working beside them. The button names are those of a P
 | Left stick                     | Left stick                      | Walk                                                              |
 | Right stick                    | Right stick                     | Turn                                                              |
 | Left stick click               | L3                              |                                                                   |
-| Right stick, long click        | Weapon wheel toggle             | Wheel opens and stays open; pick with A, trigger or another click |
+| Right stick, long click        | Weapon wheel toggle             | Wheel opens and stays open; pick with A or another click          |
 | Left Menu button               | D-pad toggle                    | Left stick switches between walking and the D-pad                 |
 | A, B, X, Y                     | Cross, Circle, Square, Triangle |                                                                   |
 | A + B                          | Start                           | Pause                                                             |
@@ -73,9 +73,9 @@ A connected gamepad keeps working beside them. The button names are those of a P
 | Both grips + both stick clicks | L1+R1+L3+R3                     | Recentre (also Ctrl+F9)                                           |
 
 - **Aiming.** With *Aim with your hand* and head look on, raising the gun aims too.
-- **D-pad.** Press the left controller's Menu button: a strong buzz, and the left stick is the D-pad. Press again: a weak buzz, and it walks again. Words in the headset say which it is. On Valve Index controllers, press the left trackpad.
+- **D-pad.** Press the left controller's Menu button: a strong buzz, and the left stick is the D-pad. Press again: a weak buzz, and it walks again. Words in the headset tell you when the D-pad is on. On Valve Index controllers, press the left trackpad.
 - **Weapon wheel.** Hold the right stick's click for a quarter of a second. Point at a weapon with the right stick, then press **A** to take it. You can let go of the stick first. A short click does nothing.
-- **Grab.** With Reload by hand on, the left grip grabs: a magazine at the pouch, the slide over the gun, and anywhere else whatever is there to pick up (a short L1). With Reload by hand on *Full*, A opens the gun.
+- **Grab.** With Reload by hand on, the left grip grabs: a magazine at the pouch, the slide over the gun, and anywhere else whatever is there to pick up (a short L1). With Reload by hand on *Full*, A opens the gun (X with the gun in your left hand).
 - R3, which looks behind, is not on the VR controllers. A gamepad beside them still has it.
 
 **Settings that change the controls:**
@@ -85,7 +85,7 @@ A connected gamepad keeps working beside them. The button names are those of a P
 - **Magazine pouch** (Side hip at first; Front of the belt; Both). Where on your belt you reach for ammunition with Reload by hand.
 - **Punches** (the game's own punch, at first): with empty hands, on foot in first person, close a fist, which is grip and trigger together, and hit somebody.
 
-**Reloading by hand.** It takes some getting used to, which is what **Training mode** is for: leave it on, and it draws the pouch and magazines on your belt and tells you each next step. The reload follows your gun-hand controller, not the gun you see. Squeeze the other hand's grip at the pouch on your belt to take a magazine, then bring it up to just under your gun hand. With **Pull the slide** on, an empty gun needs one more step: put your other hand just over the top of your gun hand, squeeze, pull straight back until it clicks, and let go. If the drawn gun and your hand don't line up, go by your hand. The drawn pouch and magazines are placeholders: the plan is for a later version to let you grab and handle the game's own models.
+**Reloading by hand.** It takes some getting used to, which is what **Training mode** is for: leave it on, and it draws the pouch and magazines on your belt and, with Reload by hand on *Full*, tells you each next step. The reload follows your gun-hand controller, not the gun you see. Squeeze the other hand's grip at the pouch on your belt to take a magazine, then bring it up to just under your gun hand. With **Pull the slide** on, an empty gun needs one more step: put your other hand just over the top of your gun hand, squeeze, pull straight back until it clicks, and let go. If the drawn gun and your hand don't line up, go by your hand. The drawn pouch and magazines are placeholders: the plan is for a later version to let you grab and handle the game's own models.
 
 **Picking things up.** Reach out in front of you, and bend over for what is on the ground; the pouch stays at your belt when you do. A squeeze at the pouch takes a magazine, a squeeze away from the pouch and the gun picks up.
 
@@ -94,6 +94,7 @@ A connected gamepad keeps working beside them. The button names are those of a P
 - The frame rate: 20 to 40 pictures a second on a Steam Machine with the output at 3840x2160. See above.
 - The first-person view is one picture for both eyes: the world is around you, without depth.
 - Floating wrist watch a known issue
+- With Reload by hand on, revolvers and shotguns still reload by themselves when empty. On *Easy*, every gun does.
 - With bare hands instead of controllers only a pinch works, as the trigger. A Quest may change over to bare hands by itself; that can be turned off in its settings.
 - **Black edges when you turn your head fast.** By the way: a wider field of view (*My own field of view*) can, technically, lessen them.
 - AR glasses (RayNeo Air 3s, through PenguinLens, whose driver is in the download) run at about 15 pictures a second on a Steam Deck. The picture is shrunk to fit what they

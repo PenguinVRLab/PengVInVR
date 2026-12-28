@@ -38,6 +38,11 @@
 #define STILL_NS 150000000  // the game's thread stands still
 #define FOOT_NS 100000000   // between questions whether the player is on foot
 #define FOOT_LASTS_NS 300000000
+// The game's clock stands, and the game is paused: it has not moved for so long, in so many ticks after one another. One tick
+// that finds the clock where the tick before left it is no pause: the game runs on, and the aim and the gun's trigger
+// stay as they are.
+#define STOOD_NS 150000000
+#define STOOD_TICKS 3
 #define BUSY_NS 500000000 // no aim by a raised gun for so long after the run or the weapon wheel button
 #define HALF 0.1f           // of the trigger's way: a finger that turned round
 #define TOLD_NS 10000000000
@@ -54,6 +59,8 @@
 #define IS_CONTROL_PRESSED 0x6A8DA5B50C5DE432u // (0, the control's name) yes or no
 #define INPUT_ATTACK 0x07CE1E61u
 
+// What ends the aim of a gun that is up, for the log. The first is the one nothing else was found for.
+enum { LET_HANDS, LET_LOWERED, LET_LATE, LET_ELSEWHERE, LET_CLOCK, LET_FOOT, LET_OPEN, LET_EMPTY, LET_BUSY, LETS };
 static struct {
     _Atomic int64_t ticked, near; // when the game's thread was last here, and until when a grip would take ammunition
     atomic_bool elsewhere;        // a menu or the phone gets what is pressed
@@ -71,6 +78,13 @@ static struct {
     _Atomic int64_t open;         // until when that gun is open, and does not fire
     _Atomic int64_t empty;        // until when the hands are empty, and closed ones are fists
     _Atomic int64_t raised;       // until when the gun is up, and the game is to aim
+    atomic_int why;               // why the trigger is no gun's, while it is not: LET_ELSEWHERE, LET_CLOCK, LET_FOOT or LET_HANDS
+    atomic_uint let_go[LETS];     // for the log: how often the aim of a gun that is up ended, by what;
+    atomic_uint ticks, stood, off_foot; // the game's ticks with a hand awake, those with its clock where the tick before left it, and with the player not on foot;
+    atomic_uint asides;           // how often what is pressed went to somebody else;
+    _Atomic int64_t asked_most;   // the longest PengVIn went without asking for the pads;
+    _Atomic int64_t aims_since;   // since when the game is told to aim, by whatever; 0: it is not;
+    atomic_uint aimed, drops;     // ticks in which it was told so for a while, and how often the game stopped aiming in them
     _Atomic int64_t punched;      // when a fist last hit somebody,
     _Atomic uint32_t punch_turn;  // and in which tick
     atomic_uint pulls, lost, half[2]; // for the log; half: pulls, releases that were not far enough
@@ -92,7 +106,12 @@ static struct {
     unsigned nothing, again; // pulls without a round; and how often one was shown anew
     uint32_t judged[2][PRESS_KINDS];
     uint64_t clock;
-    bool stands; // the game's clock
+    bool stands; // the game's clock: the game is paused
+    bool same;   // it has the number of the tick before, which alone is no pause
+    int64_t moved;        // when it last had another, by our clock
+    unsigned row, row_most; // ticks since then; for the log, the most of them
+    int64_t tick_most; // for the log: the longest from one tick to the next
+    bool game_aimed;   // a tick ago the game said the character aims, and had long been told to
     bool asked;  // the reload looked at the hands in this tick
     bool foot, fires;       // on foot; the game says the player fires
     int saw, rounds;        // how often that began; -1: it does not say. And weapon_fired() when the log was last told
@@ -412,7 +431,10 @@ static void update(play *p, const play_view *view, bool left_handed, int64_t now
     // Who runs or picks a weapon does not aim: the game would take the one for the other.
     static int64_t busy; // the pad's thread
     if (pad->buttons & (PENGVIN_PAD_LEFT_SHOULDER | PENGVIN_PAD_A)) busy = now + BUSY_NS;
-    if (now < atomic_load(&s.raised) && now < atomic_load(&s.on_foot) && !(now < atomic_load(&s.open)) && !empty && now >= busy) pad->left_trigger = 1;
+    const int64_t up = atomic_load(&s.raised), foot = atomic_load(&s.on_foot);
+    const bool open = now < atomic_load(&s.open);
+    if (now < up && now < foot && !open && !empty && now >= busy) pad->left_trigger = 1, p->raised = true;
+    else p->let = !up ? LET_LOWERED : now >= up ? LET_LATE : now >= foot ? foot ? LET_LATE : atomic_load(&s.why) : open ? LET_OPEN : empty ? LET_EMPTY : LET_BUSY;
 
     // The gun hand's grip. With the trigger, and empty hands, it is a fist.
     if (!view->hand[gun].awake) return;
@@ -421,8 +443,10 @@ static void update(play *p, const play_view *view, bool left_handed, int64_t now
 }
 
 void play_update(play *p, const play_view *view, bool left_handed, int64_t now, pengvin_pad_t *pad) {
-    const bool was = p->shot.on && p->shot.out;
+    const bool was = p->shot.on && p->shot.out, aimed = p->raised;
+    p->raised = false, p->let = LET_HANDS;
     update(p, view, left_handed, now, pad);
+    if (aimed && !p->raised) atomic_fetch_add(&s.let_go[p->let], 1);
     // On foot R1 is cover, and a hand that holds a gun is closed. One that was closed there is no R1 in the menu or the car that follows, either.
     if (!(pad->buttons & PENGVIN_PAD_RIGHT_SHOULDER) || p->recentring) p->no_cover = false;
     else if (now < atomic_load(&s.on_foot)) p->no_cover = true;
@@ -436,10 +460,12 @@ void play_update(play *p, const play_view *view, bool left_handed, int64_t now, 
     }
     if (!(pad->left_trigger > 0.5f)) p->aims = 0;
     else if (!p->aims) p->aims = now;
+    atomic_store(&s.aims_since, p->aims);
 }
 
 void play_switch(play *p, bool away, int64_t now) {
     const bool moment = !away && now - p->aside_at < ASIDE_NS;
+    if (away) atomic_fetch_add(&s.asides, 1);
     if (away) memcpy(p->aside, p->on, sizeof p->aside), p->aside_at = now;
     for (int i = 0; i < 2; i++)
         for (int k = 0; k < ON_ALL; k++) {
@@ -472,10 +498,14 @@ static bool matters(const reload_input *in, const reload *motion, int hand, pres
 // While the game is paused its clock stands still, and A is a menu's.
 static void look_at_clock(void) {
     uint64_t now[1] = {0};
+    const int64_t at = now_ns();
     if (!host->natives.invoke(GET_GAME_TIMER, NULL, 0, now, 1)) now[0] = s.clock + 1; // no answer: it runs
-    s.stands = now[0] == s.clock;
-    atomic_store(&s.still, s.stands);
+    s.same = now[0] == s.clock;
     s.clock = now[0];
+    if (!s.same || !s.moved) s.moved = at, s.row = 0;
+    else if (++s.row > s.row_most) s.row_most = s.row;
+    s.stands = s.same && (s.row >= STOOD_TICKS && at - s.moved >= STOOD_NS);
+    atomic_store(&s.still, s.stands);
 }
 
 void play_share(reload_input *in, const reload *motion) {
@@ -537,6 +567,17 @@ bool play_punch(void) {
     atomic_store(&s.punch_turn, atomic_load(&s.turns));
     atomic_store(&s.punched, now_ns());
     return true;
+}
+void play_waited(int64_t gap) {
+    if (gap > atomic_load(&s.asked_most)) atomic_store(&s.asked_most, gap);
+}
+// The game stops aiming although it has been told to for a while, and still is: that is none of the gamepad's doing.
+void play_game_aims(int aims) {
+    const int64_t since = atomic_load(&s.aims_since);
+    const bool told = since && now_ns() - since >= AIMED_NS && aims >= 0;
+    if (told) atomic_fetch_add(&s.aimed, 1);
+    if (told && s.game_aimed && !aims) atomic_fetch_add(&s.drops, 1);
+    s.game_aimed = told && aims > 0;
 }
 void play_raised(bool up) {
     if (up && now_ns() > atomic_load(&s.raised)) atomic_fetch_add(&s.points, 1);
@@ -600,6 +641,7 @@ static void tell_the_times(void) {
 static void look_at_trigger(int64_t now) {
     atomic_fetch_add(&s.turns, 1);
     if (!s.before.hand[0].awake && !s.before.hand[1].awake) { // nobody plays with them
+        atomic_store(&s.why, LET_HANDS);
         atomic_store(&s.on_foot, 0);
         s.looked = 0;
         s.fires = false;
@@ -608,7 +650,9 @@ static void look_at_trigger(int64_t now) {
     }
     if (!s.asked) look_at_clock();
     if (now - s.looked >= FOOT_NS) s.foot = game_on_foot(), s.looked = now;
-    const bool fires = s.foot && !s.stands && !atomic_load(&s.elsewhere);
+    const bool elsewhere = atomic_load(&s.elsewhere), fires = s.foot && !s.stands && !elsewhere;
+    atomic_fetch_add(&s.ticks, 1), atomic_fetch_add(&s.stood, s.same), atomic_fetch_add(&s.off_foot, !s.foot);
+    if (!fires) atomic_store(&s.why, elsewhere ? LET_ELSEWHERE : s.stands ? LET_CLOCK : LET_FOOT); // before on_foot: who sees that at 0 reads this
     atomic_store(&s.on_foot, fires ? now + FOOT_LASTS_NS : 0);
 
     const uint64_t attack[] = {0, INPUT_ATTACK};
@@ -649,6 +693,21 @@ static void look_at_trigger(int64_t now) {
     const unsigned aims = atomic_exchange(&s.aims, 0), kept = atomic_exchange(&s.kept, 0), points = atomic_exchange(&s.points, 0);
     if (aims || points)
         say(PENGVIN_LOG_INFO, "pad: aiming, 10 s: %u times with the other hand's trigger, %u of them kept for the reload or a fist, %u by raising the gun", aims, kept, points);
+    unsigned let[LETS], lets = 0;
+    for (int k = 0; k < LETS; k++) lets += let[k] = atomic_exchange(&s.let_go[k], 0);
+    const unsigned drops = atomic_exchange(&s.drops, 0), aimed = atomic_exchange(&s.aimed, 0), ticks = atomic_exchange(&s.ticks, 0), stood = atomic_exchange(&s.stood, 0),
+                   off_foot = atomic_exchange(&s.off_foot, 0), asides = atomic_exchange(&s.asides, 0);
+    const int64_t asked_most = atomic_exchange(&s.asked_most, 0), tick_most = s.tick_most;
+    const unsigned row_most = s.row_most;
+    s.tick_most = 0, s.row_most = 0;
+    if (!lets && !drops && !(now < atomic_load(&s.raised))) return;
+    say(PENGVIN_LOG_INFO, "pad: the raised gun's aim, 10 s: let go of %u times: the gun lowered %u, the hands unseen %u, the game's tick late %u, PengVIn asking no more %u, "
+                          "the game's clock standing %u, not on foot %u, the gun open %u, empty hands %u, running or the weapon wheel %u; "
+                          "the game stopped aiming %u times in %u ticks with the aim held",
+        lets, let[LET_LOWERED], let[LET_HANDS], let[LET_LATE], let[LET_ELSEWHERE], let[LET_CLOCK], let[LET_FOOT], let[LET_OPEN], let[LET_EMPTY], let[LET_BUSY], drops, aimed);
+    say(PENGVIN_LOG_INFO, "pad: timing, 10 s: the game's clock stood in %u of %u ticks, at most %u in a row, and the player was not on foot in %u; ticks up to %.0f ms apart; "
+                          "PengVIn asked for the pads up to %.0f ms apart, and what is pressed went to somebody else %u times",
+        stood, ticks, row_most, off_foot, (double)tick_most * 1e-6, (double)asked_most * 1e-6, asides);
 }
 
 void play_tick(bool after) {
@@ -662,7 +721,7 @@ void play_tick(bool after) {
         if (s.before.hand[i].closed) controllers_settle(i, PRESS_CLOSED, s.before.hand[i].closed_n, PRESS_GAME);
         if (s.before.hand[i].lower) controllers_settle(i, PRESS_LOWER, s.before.hand[i].lower_n, PRESS_GAME);
     }
-    const int64_t now = now_ns();
-    atomic_store(&s.ticked, now);
+    const int64_t now = now_ns(), last = atomic_exchange(&s.ticked, now);
+    if (last && now - last > s.tick_most) s.tick_most = now - last;
     look_at_trigger(now);
 }

@@ -216,6 +216,9 @@ static bool turning(unsigned state, int64_t now) {
     return (state & (LOOK | OPEN | AIMS)) == (LOOK | OPEN) && now - atomic_load(&g.ticked_at) < SILENCE_NS;
 }
 
+// The game's thread: 1 while the game says the character aims, 0 while it says not, below 0 while it does not say.
+int head_ped_aims(void) { return !(g.script.known >> PED_AIMING & 1) ? -1 : (int)(g.script.yes >> PED_AIMING & 1); }
+
 // ---- The headset's thread
 
 bool head_wanted(void) { return atomic_load(&g.state) & LOOK; }
