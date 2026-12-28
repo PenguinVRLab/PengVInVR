@@ -26,7 +26,7 @@ controller, punches, and reloading by hand. PengVIn itself is not changed.
 
 ## What you need
 
-- PengVIn with the game's version 1.0.2.1. The mod was made with PengVIn 0.3.2; newer ones have not been tried. With another version of the game the parts
+- The mod was made with PengVIn 0.3.2; newer ones have not been tried. With another version of the game the parts
   that change the game stay off, and its log says so.
 - Linux with an AMD graphics card (Vulkan 1.3). NVIDIA has not been tried.
 - A headset that works with [WiVRn](https://github.com/WiVRn/WiVRn), such as a Quest 3: the app on the headset, and the flatpak `io.github.wivrn.wivrn` on
