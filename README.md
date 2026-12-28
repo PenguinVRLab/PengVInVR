@@ -183,7 +183,7 @@ Copyright 2026, Patrick Carey. PengVInVR is free software under the GNU General 
 - **KLVS** and **Z-ROX** found the places in the game and the skeleton's layout behind "Your character's hands" for their mod Modmee, as told in PengVIn's **Villain Wear**
   (GPL-3.0-or-later). Which models are children, and where the game's camera is, come from Villain Wear too.
 - **rage.tools**' vi-natives, **VISE** and **Kerosene** (both MIT) say what the functions behind punches and guns take.
-- Another project is also called PengVInVR (`rad:z3nwqcWHhXVBbzqwudq2hJQ27RD6U`). The two are separate; no code or file of theirs is in here.
+- PengVInVR had already reached significant engineering milestones (Vulkan frame capture, OpenXR presentation, head-tracked world projection and motion-controller input) before we learned of another project with the same name. To clarify: this is an independently engineered codebase, affiliated with no project other than PenguinVR, and no code or file of theirs is in here.
 - **Monado** (Boost) and **PenguinLens** (Boost) drive the glasses, **WiVRn** the headset.
 - **HandsKit** and **camkit** (MIT) draw the hands and do the camera's sums; the gloves are MIT (`gloves/LICENSE`); **cgltf** by Johannes Kuhlmann (MIT) reads them.
 
